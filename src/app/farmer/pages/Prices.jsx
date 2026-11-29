@@ -712,7 +712,7 @@ function PricesPage() {
       queryFn: () => pricesApi.getPriceDetail(commodity.id, {
         price_type: "bangkerohan_retail",
         horizon: 7,
-        records_limit: 30,
+        records_limit: 100,
       }),
       // Warm detailed trend data for preferred crops. Other top-10 crops fetch
       // their detail data when the farmer opens them, then autosave persists it.

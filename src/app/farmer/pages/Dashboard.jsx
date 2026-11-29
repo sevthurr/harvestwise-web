@@ -343,7 +343,7 @@ function DashboardPage() {
       queryFn: () => pricesApi.getPriceDetail(item.id, {
         price_type: item.priceType || "bangkerohan_retail",
         horizon: 7,
-        records_limit: 30,
+        records_limit: 100,
       }),
       // The summary price list covers every crop; chart history is only
       // needed offline for the farmer's preferred crops.
@@ -491,7 +491,12 @@ function DashboardPage() {
                         const count = getVariants(item.name).length;
                         const formattedPrice = item.price != null && item.price !== '' ? `₱${item.price}/${item.uom || 'kg'}` : `-/${item.uom || 'kg'}`;
                         const priceChange = diff != null ? formatPriceChange(diff) : null;
-                        const isQueryLoading = !trendDetail && item.id && (trendQuery?.isPending || trendQuery?.isFetching);
+                        // The price-list response already contains the basic
+                        // historical movement. Keep showing it while the
+                        // optional detail request fills in the price change.
+                        const isQueryLoading = !trendDetail && !hasMovement && item.id && (
+                          trendQuery?.isPending || trendQuery?.isFetching
+                        );
 
                         const isPreferred = isPreferredCrop(item, preferredCrops);
 

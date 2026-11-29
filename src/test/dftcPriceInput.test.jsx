@@ -1,9 +1,21 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, waitFor, fireEvent, act, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import DFTCPriceInput from '../app/dftc/pages/DFTCPriceInput';
 import { buildPrefillSnapshot, clearPrefillCache } from '../app/dftc/pages/dftcPricePrefill';
+
+// The draft key must follow the server's Manila day. Overriding only this helper
+// keeps every other test's local-date fixtures unchanged.
+const { manilaDateOverride } = vi.hoisted(() => ({ manilaDateOverride: { value: null } }));
+vi.mock('../app/global/utils/apiTransforms', async (importOriginal) => {
+  const actual = await importOriginal();
+  const d = new Date();
+  const localIso = [d.getFullYear(), String(d.getMonth() + 1).padStart(2, '0'), String(d.getDate()).padStart(2, '0')].join('-');
+  return { ...actual, manilaTodayIso: () => manilaDateOverride.value ?? localIso };
+});
+
+afterEach(() => { manilaDateOverride.value = null; });
 
 // The catalog row the form renders. PRICE_CATEGORIES is rendered from the DB
 // catalog map, so the slug below is what resolveCommodityId looks up.
@@ -213,6 +225,38 @@ function mockFetch() {
   });
 }
 
+const BATCH_TOKEN = '2026-11-29T00:00:00.000Z';
+
+/** Build the batch PUT response from the captured body's own cells/clears. */
+function batchResponse(body, { results, token = BATCH_TOKEN } = {}) {
+  const finalResults = results ?? [
+    ...(body.cells || []).map((cell, index) => ({
+      op: 'upsert',
+      index,
+      status: 'applied',
+      commodity_id: cell.commodity_id,
+      source_id: cell.source_id,
+      price_type: cell.price_type,
+      uom: cell.uom,
+      version: 1,
+      updated_by_user_id: 'USR-1',
+      updated_at: new Date().toISOString(),
+    })),
+    ...(body.clears || []).map((_, index) => ({ op: 'clear', index, status: 'applied' })),
+  ];
+  return {
+    ok: true,
+    status: 200,
+    json: async () => ({
+      draft_updated_at: token,
+      results: finalResults,
+      applied_count: finalResults.filter((r) => r.status === 'applied').length,
+      conflict_count: finalResults.filter((r) => r.status === 'conflict').length,
+      noop_count: finalResults.filter((r) => r.status === 'noop').length,
+    }),
+  };
+}
+
 function renderDFTCPriceInput() {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false, gcTime: 0 } }
@@ -349,27 +393,10 @@ describe('DFTCPriceInput Multi-Market Unified Entry & Review', () => {
     let capturedBody = null;
     const cells = [];
     global.fetch = vi.fn(async (url, opts) => {
-      if (url.includes('/dftc/price-draft/cell') && opts?.method === 'PUT') {
-        cells.push(JSON.parse(opts.body));
+      if (url.includes('/dftc/price-draft/cells') && opts?.method === 'PUT') {
         const body = JSON.parse(opts.body);
-        return {
-          ok: true,
-          status: 200,
-          json: async () => ({
-            id: 'DCL-1',
-            commodity_id: body.commodity_id,
-            source_id: body.source_id,
-            price_type: body.price_type,
-            uom: body.uom,
-            price_min: body.price_min,
-            price_max: body.price_max,
-            prevail_price: body.prevail_price,
-            observation_status: body.observation_status,
-            version: 1,
-            updated_by_user_id: 'USR-1',
-            updated_at: new Date().toISOString(),
-          }),
-        };
+        cells.push(...body.cells);
+        return batchResponse(body);
       }
       if (url.includes('/dftc/price-draft/finalize') && opts?.method === 'POST') {
         capturedBody = JSON.parse(opts.body);
@@ -432,7 +459,7 @@ describe('DFTCPriceInput Multi-Market Unified Entry & Review', () => {
     fireEvent.click(finalizeBtn);
 
     // finalize posts the reporting date; the per-cell truth (source, price_type,
-    // price) travels on the draft-cell PUTs that precede it.
+    // price) travels on the draft-cell batch PUTs that precede it.
     await waitFor(() => {
       expect(capturedBody).not.toBeNull();
     });
@@ -452,26 +479,9 @@ describe('DFTCPriceInput Multi-Market Unified Entry & Review', () => {
     // page still navigated to /dftc/input reporting "saved successfully" even
     // though that day's prices never reached the database.
     global.fetch = vi.fn(async (url, opts) => {
-      if (url.includes('/dftc/price-draft/cell') && opts?.method === 'PUT') {
+      if (url.includes('/dftc/price-draft/cells') && opts?.method === 'PUT') {
         const body = JSON.parse(opts.body);
-        return {
-          ok: true,
-          status: 200,
-          json: async () => ({
-            id: 'DCL-1',
-            commodity_id: body.commodity_id,
-            source_id: body.source_id,
-            price_type: body.price_type,
-            uom: body.uom,
-            price_min: body.price_min,
-            price_max: body.price_max,
-            prevail_price: body.prevail_price,
-            observation_status: body.observation_status,
-            version: 1,
-            updated_by_user_id: 'USR-1',
-            updated_at: new Date().toISOString(),
-          }),
-        };
+        return batchResponse(body);
       }
       if (url.includes('/dftc/price-draft/finalize') && opts?.method === 'POST') {
         return { ok: false, status: 500, json: async () => ({ detail: 'Internal error' }) };
@@ -672,9 +682,9 @@ describe('DFTCPriceInput prefill provenance', () => {
   it('amends a draft cell and deletes it when the field is cleared', async () => {
     // The meaningful clear case: the cell already exists in the SHARED DRAFT
     // (another inputter put it there, or it was autosaved earlier). Clearing it
-    // must remove it from the draft with a DELETE, not leave a stale value for
-    // finalize to resurrect. A cell that only came from a record prefill has no
-    // draft row, so clearing it correctly sends nothing.
+    // must send a clear entry in the batch, not leave a stale value for finalize
+    // to resurrect. A cell that only came from a record prefill has no draft row,
+    // so clearing it correctly sends nothing.
     const puts = [];
     const deletes = [];
     const finalizes = [];
@@ -709,27 +719,24 @@ describe('DFTCPriceInput prefill provenance', () => {
           }),
         };
       }
-      if (url.includes('/dftc/price-draft/cell') && opts?.method === 'PUT') {
+      if (url.includes('/dftc/price-draft/cells') && opts?.method === 'PUT') {
         const body = JSON.parse(opts.body);
         puts.push(body);
-        return {
-          ok: true,
-          status: 200,
-          json: async () => ({
-            id: 'DCL-2',
-            commodity_id: body.commodity_id,
-            source_id: body.source_id,
-            price_type: body.price_type,
-            uom: body.uom,
-            price_min: body.price_min,
-            price_max: body.price_max,
-            prevail_price: body.prevail_price,
-            observation_status: body.observation_status,
+        return batchResponse(body, { results: [
+          ...body.cells.map((cell, index) => ({
+            op: 'upsert',
+            index,
+            status: 'applied',
+            commodity_id: cell.commodity_id,
+            source_id: cell.source_id,
+            price_type: cell.price_type,
+            uom: cell.uom,
             version: 2,
             updated_by_user_id: 'USR-1',
             updated_at: new Date().toISOString(),
-          }),
-        };
+          })),
+          ...body.clears.map((_, index) => ({ op: 'clear', index, status: 'applied' })),
+        ] });
       }
       if (url.includes('/dftc/price-draft/cell') && opts?.method === 'DELETE') {
         deletes.push(new URL(url, 'http://x').searchParams);
@@ -770,8 +777,8 @@ describe('DFTCPriceInput prefill provenance', () => {
     expect(inputs[BATONG_INPUT_INDEX].value).toBe('20');
     expect(screen.getByText('Review (2)')).toBeInTheDocument();
 
-    // Clear the drafted cell. Its key is in the shared draft, so this must DELETE
-    // it rather than push a PUT.
+    // Clear the drafted cell. Its key is in the shared draft, so this must send
+    // a clear entry rather than a cell upsert.
     fireEvent.change(inputs[0], { target: { value: '' } });
     await waitFor(() => expect(screen.getByText('Review (1)')).toBeInTheDocument());
 
@@ -781,10 +788,12 @@ describe('DFTCPriceInput prefill provenance', () => {
     fireEvent.click(screen.getByRole('checkbox'));
     fireEvent.click(screen.getByRole('button', { name: /Finalize & Save/i }));
 
-    // Clear -> DELETE for the drafted Ampalaya cell; never a PUT for it.
-    await waitFor(() => expect(deletes.length).toBeGreaterThan(0), { timeout: 3000 });
-    expect(deletes.some((q) => q.get('commodity_id') === AMPALAYA_DB_ID)).toBe(true);
-    expect(puts.some((p) => p.commodity_id === AMPALAYA_DB_ID)).toBe(false);
+    // Clear -> a clears entry in the batch for the drafted Ampalaya cell; never
+    // a cell upsert for it and never a separate DELETE request.
+    await waitFor(() => expect(puts.some((p) =>
+      (p.clears || []).some((c) => c.commodity_id === AMPALAYA_DB_ID))).toBe(true), { timeout: 3000 });
+    expect(puts.some((p) => (p.cells || []).some((c) => c.commodity_id === AMPALAYA_DB_ID))).toBe(false);
+    expect(deletes).toHaveLength(0);
     await waitFor(() => expect(finalizes.length).toBeGreaterThan(0));
   });
 
@@ -792,32 +801,15 @@ describe('DFTCPriceInput prefill provenance', () => {
     // Payload-level guard. Rendering assertions pass with or without the
     // carried-value exclusion, which is why they never caught the defect:
     // the numbers were on screen either way, and the wrong ones got saved.
-    // Under the shared-draft flow the per-cell PUT is the payload that matters:
-    // an untouched previous-day value must never be written.
+    // Under the shared-draft flow the batch's cells are the payload that
+    // matters: an untouched previous-day value must never be written.
     const puts = [];
     const base = byDayOn([YESTERDAY]);
     global.fetch = vi.fn(async (url, opts) => {
-      if (url.includes('/dftc/price-draft/cell') && opts?.method === 'PUT') {
+      if (url.includes('/dftc/price-draft/cells') && opts?.method === 'PUT') {
         const body = JSON.parse(opts.body);
         puts.push(body);
-        return {
-          ok: true,
-          status: 200,
-          json: async () => ({
-            id: 'DCL-1',
-            commodity_id: body.commodity_id,
-            source_id: body.source_id,
-            price_type: body.price_type,
-            uom: body.uom,
-            price_min: body.price_min,
-            price_max: body.price_max,
-            prevail_price: body.prevail_price,
-            observation_status: body.observation_status,
-            version: 1,
-            updated_by_user_id: 'USR-1',
-            updated_at: new Date().toISOString(),
-          }),
-        };
+        return batchResponse(body);
       }
       return base(url, opts);
     });
@@ -827,9 +819,11 @@ describe('DFTCPriceInput prefill provenance', () => {
 
     // The autosave debounce is 1500ms, so the default 1000ms waitFor is too short.
     await waitFor(() => expect(puts.length).toBeGreaterThan(0), { timeout: 3000 });
-    for (const body of puts) {
+    expect(puts).toHaveLength(1);
+    for (const body of puts[0].cells) {
       expect(body.commodity_id).toBe(AMPALAYA_DB_ID);
       expect(body.reporting_date).toBe(TODAY);
+      expect(body).toHaveProperty('expected_draft_updated_at');
     }
   });
 
@@ -858,27 +852,10 @@ describe('DFTCPriceInput prefill provenance', () => {
     const puts = [];
     const base = mockFetch();
     global.fetch = vi.fn(async (url, opts) => {
-      if (url.includes('/dftc/price-draft/cell') && opts?.method === 'PUT') {
+      if (url.includes('/dftc/price-draft/cells') && opts?.method === 'PUT') {
         const body = JSON.parse(opts.body);
         puts.push(body);
-        return {
-          ok: true,
-          status: 200,
-          json: async () => ({
-            id: 'DCL-1',
-            commodity_id: body.commodity_id,
-            source_id: body.source_id,
-            price_type: body.price_type,
-            uom: body.uom,
-            price_min: body.price_min,
-            price_max: body.price_max,
-            prevail_price: body.prevail_price,
-            observation_status: body.observation_status,
-            version: 1,
-            updated_by_user_id: 'USR-1',
-            updated_at: new Date().toISOString(),
-          }),
-        };
+        return batchResponse(body);
       }
       return base(url, opts);
     });
@@ -899,8 +876,144 @@ describe('DFTCPriceInput prefill provenance', () => {
 
     // The autosave debounce is 1500ms, so the default 1000ms waitFor is too short.
     await waitFor(() => expect(puts.length).toBeGreaterThan(0), { timeout: 3000 });
-    expect(puts.map((p) => p.commodity_id)).toEqual([AMPALAYA_DB_ID]);
-    expect(puts[0].prevail_price).toBe(31);
+    expect(puts[0].cells.map((c) => c.commodity_id)).toEqual([AMPALAYA_DB_ID]);
+    expect(puts[0].cells[0].prevail_price).toBe(31);
+  });
+
+  it('sends one batch PUT for several dirty cells typed in one burst', async () => {
+    const puts = [];
+    const base = byDayOn([YESTERDAY]);
+    global.fetch = vi.fn(async (url, opts) => {
+      if (url.includes('/dftc/price-draft/cells') && opts?.method === 'PUT') {
+        const body = JSON.parse(opts.body);
+        puts.push(body);
+        return batchResponse(body);
+      }
+      return base(url, opts);
+    });
+
+    renderWithFetch(global.fetch);
+    const inputs = expandLowland();
+    fireEvent.change(inputs[0], { target: { value: '25' } });
+    fireEvent.change(inputs[BATONG_INPUT_INDEX], { target: { value: '30' } });
+
+    // The autosave debounce is 1500ms, so the default 1000ms waitFor is too short.
+    await waitFor(() => expect(puts).toHaveLength(1), { timeout: 3000 });
+    expect(puts[0].reporting_date).toBe(TODAY);
+    expect(puts[0].cells).toHaveLength(2);
+    expect(puts[0].cells.map((c) => c.prevail_price)).toEqual([25, 30]);
+    expect(puts[0].cells.every((c) => Object.hasOwn(c, 'expected_draft_updated_at'))).toBe(true);
+  });
+
+  it('uses the draft token from one batch response in the next batch payload', async () => {
+    const puts = [];
+    const base = byDayOn([YESTERDAY]);
+    global.fetch = vi.fn(async (url, opts) => {
+      if (url.includes('/dftc/price-draft/cells') && opts?.method === 'PUT') {
+        const body = JSON.parse(opts.body);
+        puts.push(body);
+        return batchResponse(body);
+      }
+      return base(url, opts);
+    });
+
+    renderWithFetch(global.fetch);
+    const inputs = expandLowland();
+    fireEvent.change(inputs[0], { target: { value: '25' } });
+    await waitFor(() => expect(puts).toHaveLength(1), { timeout: 3000 });
+
+    fireEvent.change(inputs[0], { target: { value: '26' } });
+    await waitFor(() => expect(puts).toHaveLength(2), { timeout: 5000 });
+    expect(puts[1].cells[0].expected_draft_updated_at).toBe(BATCH_TOKEN);
+  });
+
+  it('keeps the applied cell and shows the conflict banner on a mixed batch', async () => {
+    const puts = [];
+    const detail = {
+      commodity_id: AMPALAYA_DB_ID,
+      current_version: 7,
+      updated_by_user_id: 'USR-9',
+      price_min: 40,
+      price_max: 40,
+      prevail_price: 40,
+      observation_status: 'Reported value',
+    };
+    const base = byDayOn([YESTERDAY]);
+    global.fetch = vi.fn(async (url, opts) => {
+      if (url.includes('/dftc/price-draft/cells') && opts?.method === 'PUT') {
+        const body = JSON.parse(opts.body);
+        puts.push(body);
+        const results = puts.length === 1
+          ? [
+            { op: 'upsert', index: 0, status: 'conflict', detail },
+            {
+              op: 'upsert',
+              index: 1,
+              status: 'applied',
+              commodity_id: 'com-2',
+              uom: 'kg',
+              version: 5,
+              updated_by_user_id: 'USR-1',
+              updated_at: new Date().toISOString(),
+            },
+          ]
+          : undefined;
+        return batchResponse(body, { results });
+      }
+      return base(url, opts);
+    });
+
+    renderWithFetch(global.fetch);
+    const inputs = expandLowland();
+    fireEvent.change(inputs[0], { target: { value: '25' } });
+    fireEvent.change(inputs[BATONG_INPUT_INDEX], { target: { value: '30' } });
+    await waitFor(() => expect(puts).toHaveLength(1), { timeout: 3000 });
+
+    // Both cells are still editable: the conflicted one must replay the server
+    // version from detail, the applied one the version from its own result.
+    fireEvent.change(inputs[0], { target: { value: '26' } });
+    fireEvent.change(inputs[BATONG_INPUT_INDEX], { target: { value: '31' } });
+    await waitFor(() => expect(puts).toHaveLength(2), { timeout: 5000 });
+    expect(puts[1].cells.map((c) => c.expected_version)).toEqual([7, 5]);
+
+    fireEvent.click(screen.getByRole('button', { name: /Review Entered Data/i }));
+    await waitFor(() => expect(screen.getByText(
+      /Someone else edited these prices while you were typing/i
+    )).toBeInTheDocument());
+  });
+
+  it('keeps dirty cells and reports failure when one batch request fails', async () => {
+    const puts = [];
+    const finalizes = [];
+    const base = byDayOn([YESTERDAY]);
+    global.fetch = vi.fn(async (url, opts) => {
+      if (url.includes('/dftc/price-draft/cells') && opts?.method === 'PUT') {
+        puts.push(JSON.parse(opts.body));
+        return { ok: false, status: 500, json: async () => ({ detail: 'batch failed' }) };
+      }
+      if (url.includes('/dftc/price-draft/finalize') && opts?.method === 'POST') {
+        finalizes.push(JSON.parse(opts.body));
+        return { ok: true, status: 200, json: async () => ({ record_count: 1 }) };
+      }
+      return base(url, opts);
+    });
+
+    renderWithFetch(global.fetch);
+    fireEvent.change(expandLowland()[0], { target: { value: '25' } });
+    await waitFor(() => expect(puts).toHaveLength(1), { timeout: 3000 });
+
+    // Finalize re-marks the cell dirty and awaits a fresh flush; a failed batch
+    // must not be treated as a save and must not reach finalize.
+    fireEvent.click(screen.getByRole('button', { name: /Review Entered Data/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Finalize DFTC Price Monitoring/i }));
+    fireEvent.click(screen.getByRole('checkbox'));
+    fireEvent.click(screen.getByRole('button', { name: /Finalize & Save/i }));
+
+    await waitFor(() => expect(puts).toHaveLength(2), { timeout: 5000 });
+    await waitFor(() => expect(screen.getByText(
+      /Could not save prices before finalizing/i
+    )).toBeInTheDocument());
+    expect(finalizes).toHaveLength(0);
   });
 });
 
@@ -942,27 +1055,10 @@ describe('DFTCPriceInput runtime commodity registration', () => {
           }),
         };
       }
-      if (url.includes('/dftc/price-draft/cell') && opts?.method === 'PUT') {
+      if (url.includes('/dftc/price-draft/cells') && opts?.method === 'PUT') {
         const body = JSON.parse(opts.body);
         puts.push(body);
-        return {
-          ok: true,
-          status: 200,
-          json: async () => ({
-            id: 'DCL-1',
-            commodity_id: body.commodity_id,
-            source_id: body.source_id,
-            price_type: body.price_type,
-            uom: body.uom,
-            price_min: body.price_min,
-            price_max: body.price_max,
-            prevail_price: body.prevail_price,
-            observation_status: body.observation_status,
-            version: 1,
-            updated_by_user_id: 'USR-1',
-            updated_at: new Date().toISOString(),
-          }),
-        };
+        return batchResponse(body);
       }
       return base(url, opts);
     });
@@ -991,10 +1087,10 @@ describe('DFTCPriceInput runtime commodity registration', () => {
     expect(registrations[0].variety).toBe('Milky Wave');
 
     await waitFor(() => expect(puts.length).toBeGreaterThan(0), { timeout: 3000 });
-    expect(puts[0].commodity_id).toBe('COM-9999');
-    expect(puts[0].prevail_price).toBe(45);
+    expect(puts[0].cells[0].commodity_id).toBe('COM-9999');
+    expect(puts[0].cells[0].prevail_price).toBe(45);
     // The parent commodity's row must not receive the new variety's price.
-    expect(puts.some((p) => p.commodity_id === AMPALAYA_DB_ID)).toBe(false);
+    expect(puts.some((p) => p.cells.some((c) => c.commodity_id === AMPALAYA_DB_ID))).toBe(false);
   });
 });
 
@@ -1094,27 +1190,21 @@ describe('DFTCPriceInput shared draft resync', () => {
     const remoteCells = [];
     const base = byDayOn([TODAY], { [TODAY]: remoteCells });
     renderWithFetch(vi.fn(async (url, opts) => {
-      if (url.includes('/dftc/price-draft/cell') && opts?.method === 'PUT') {
+      if (url.includes('/dftc/price-draft/cells') && opts?.method === 'PUT') {
         const body = JSON.parse(opts.body);
         puts.push(body);
-        return {
-          ok: true,
-          status: 200,
-          json: async () => ({
-            id: 'DCL-2',
-            commodity_id: body.commodity_id,
-            source_id: body.source_id,
-            price_type: body.price_type,
-            uom: body.uom,
-            price_min: body.price_min,
-            price_max: body.price_max,
-            prevail_price: body.prevail_price,
-            observation_status: body.observation_status,
-            version: 4,
-            updated_by_user_id: 'USR-1',
-            updated_at: new Date().toISOString(),
-          }),
-        };
+        return batchResponse(body, { results: body.cells.map((cell, index) => ({
+          op: 'upsert',
+          index,
+          status: 'applied',
+          commodity_id: cell.commodity_id,
+          source_id: cell.source_id,
+          price_type: cell.price_type,
+          uom: cell.uom,
+          version: 4,
+          updated_by_user_id: 'USR-1',
+          updated_at: new Date().toISOString(),
+        })) });
       }
       return base(url, opts);
     }));
@@ -1132,7 +1222,7 @@ describe('DFTCPriceInput shared draft resync', () => {
 
     // The autosave debounce is 1500ms, so the default 1000ms waitFor is too short.
     await waitFor(() => expect(puts.length).toBeGreaterThan(0), { timeout: 3000 });
-    expect(puts[0].expected_version).toBe(3);
+    expect(puts[0].cells[0].expected_version).toBe(3);
   });
 
   it('pulls the shared draft on a timer', async () => {
@@ -1159,6 +1249,75 @@ describe('DFTCPriceInput shared draft resync', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('fetches the shared draft on entering review mode and then polls every 3 s', async () => {
+    vi.useFakeTimers();
+    try {
+      const base = byDayOn([TODAY]);
+      renderWithFetch(base);
+
+      const inputs = expandLowland();
+      for (let i = 0; i < 20 && inputs[0].value !== '35'; i += 1) {
+        await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+      }
+      expect(inputs[0].value).toBe('35');
+
+      const draftGets = () => base.mock.calls.filter(([url, opts]) =>
+        url.includes('/dftc/price-draft?') && opts?.method === 'GET').length;
+      const beforeReview = draftGets();
+
+      fireEvent.change(inputs[0], { target: { value: '45' } });
+      fireEvent.click(screen.getByRole('button', { name: /Review Entered Data/i }));
+      // Flush microtasks only: the review fetch must not depend on a timer.
+      for (let i = 0; i < 5; i += 1) {
+        await act(async () => { await Promise.resolve(); });
+      }
+      expect(draftGets()).toBe(beforeReview + 1);
+
+      await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+      expect(draftGets()).toBe(beforeReview + 2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('shows a failed draft GET and clears it when the next poll succeeds', async () => {
+    const remoteCells = [];
+    const base = byDayOn([TODAY], { [TODAY]: remoteCells });
+    let failDraft = true;
+    global.fetch = vi.fn(async (url, opts) => {
+      if (failDraft && url.includes('/dftc/price-draft?')) {
+        const err = new Error('Request timed out');
+        err.name = 'TimeoutError';
+        throw err;
+      }
+      return base(url, opts);
+    });
+    renderWithFetch(global.fetch);
+
+    const inputs = expandLowland();
+    await waitFor(() => {
+      expect(screen.getByText(/Could not load the shared price draft/i)).toBeInTheDocument();
+    });
+    // A failed load must not wipe the day's values from the form.
+    await waitFor(() => expect(inputs[0].value).toBe('35'));
+
+    failDraft = false;
+    remoteCells.push(draftCell());
+    fireEvent.focus(window);
+
+    await waitFor(() => expect(inputs[0].value).toBe('42'));
+    expect(screen.queryByText(/Could not load the shared price draft/i)).toBeNull();
+  });
+
+  it('keys the initial draft date to the Manila business date, not the browser-local date', () => {
+    const manilaDay = isoDaysAgo(-1);
+    manilaDateOverride.value = manilaDay;
+
+    renderDFTCPriceInput();
+
+    expect(screen.getByLabelText(/Date:/i)).toHaveValue(manilaDay);
   });
 });
 
