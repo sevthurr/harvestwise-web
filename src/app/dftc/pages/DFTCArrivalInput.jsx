@@ -31,7 +31,7 @@ import { useAuth } from "../../global/contexts/AuthContext";
 import { isPrivilegedDftcPosition, isReviewerStaff } from "../utils/positionAccess";
 import DFTCNotificationBanner from "../components/DFTCNotificationBanner";
 import { normalizeKey } from "../components/DFTCFilePreview.jsx";
-import { capitalizeNameInput } from "../../global/utils/apiTransforms";
+import { capitalizeNameInput, manilaTodayIso } from "../../global/utils/apiTransforms";
 import { useDftcCatalog } from "../../global/hooks/useDftcCatalog";
 import { useDftcStaff } from "../../global/hooks/useDftcStaff";
 
@@ -118,6 +118,8 @@ const EXCEL_TOTAL_BG = "#ffff00";  // Bright yellow (FFFFFF00)
 const EXCEL_HEADER_BG = "#f2f2f2"; // Standard header fill
 const EXCEL_BORDER = "1px solid #777";
 
+const DRAFT_LOAD_ERROR = "Could not load the shared arrival draft. Check your connection and try again.";
+
 export function getWeeksForMonth(year, month) {
   const y = parseInt(year, 10);
   const m = parseInt(month, 10);
@@ -192,7 +194,7 @@ function isValidDateString(dateStr) {
   return day <= daysInMonth[month - 1];
 }
 function isFutureDate(dateStr) {
-  return isValidDateString(dateStr) && dateStr > localToday();
+  return isValidDateString(dateStr) && dateStr > manilaTodayIso();
 }
 function getReportingDateError(dateStr) {
   if (!isValidDateString(dateStr)) return "Enter a valid reporting date.";
@@ -727,7 +729,7 @@ export default function DFTCArrivalInput() {
   const navState = location.state;
 
   // Selected daily date (no future dates allowed)
-  const [selectedDate, setSelectedDate] = useState(() => navState?.date ?? localToday());
+  const [selectedDate, setSelectedDate] = useState(() => navState?.date ?? manilaTodayIso());
   const [activeTabId, setActiveTabId] = useState(() => navState?.activeTab || ARRIVAL_MARKET_TABS[0].id);
 
   // Tab fields: separate arrival data for DFTC Arrival and Bankerohan Arrival
@@ -1109,6 +1111,7 @@ export default function DFTCArrivalInput() {
           });
         }
       } catch { }
+      let savedToServer = false;
       try {
         const saved = await parseResponse(await apiPut("/dftc/arrival-draft", {
           reporting_date: selectedDate,
@@ -1122,9 +1125,20 @@ export default function DFTCArrivalInput() {
         }));
         arrivalDraftVersionRef.current = saved?.version || arrivalDraftVersionRef.current;
         setHasDraft(true);
-      } catch { /* local fallback remains available */ }
-      setSaveStatus("savedNew");
-      oldTimer.current = setTimeout(() => setSaveStatus("savedOld"), 30000);
+        savedToServer = true;
+      } catch (err) {
+        // The device-local copy is the offline fallback, but a failed server
+        // write must not be reported as a successful save.
+        arrivalDraftVersionRef.current = 0;
+        setSaveStatus("idle");
+        setSaveError(err?.status === 409
+          ? "Draft conflict: another inputter updated this draft. Your entries are kept locally and will resync."
+          : "Draft autosave failed. A local copy was kept; check your connection and try again.");
+      }
+      if (savedToServer) {
+        setSaveStatus("savedNew");
+        oldTimer.current = setTimeout(() => setSaveStatus("savedOld"), 30000);
+      }
     }, 1500);
   }, [selectedDate, activeTabId, tabFields, customVariants, customCommodities, totalEnteredCount]);
 
@@ -1157,10 +1171,16 @@ export default function DFTCArrivalInput() {
     (async () => {
       try {
         const draft = await parseResponse(
-          await apiGet(`/dftc/arrival-draft?reporting_date=${selectedDate}`)
+          await apiGet(`/dftc/arrival-draft?reporting_date=${selectedDate}`, { timeoutMs: 30000 })
         );
         if (cancelled) return;
-        arrivalDraftVersionRef.current = draft?.version || 0;
+        setSaveError("");
+        const version = draft?.version || 0;
+        // A finalized/recreated draft starts a new version line; a stale high
+        // ref would block every later poll from applying the new inputter's work.
+        arrivalDraftVersionRef.current = draft?.id && version >= arrivalDraftVersionRef.current
+          ? version
+          : 0;
         if (draft?.id) {
           const encoderUid = draft.encoded_by_user_id || draft.updated_by_user_id || draft.payload?.encoded_by_user_id;
           const encoderName = draft.encoded_by || draft.payload?.encoded_by;
@@ -1181,20 +1201,37 @@ export default function DFTCArrivalInput() {
         }
         // Device-local data remains available through the explicit Resume
         // Draft action; it must not override shared server state on open.
-      } catch { /* local fallback remains available offline */ }
+      } catch {
+        if (cancelled) return;
+        setSaveError(DRAFT_LOAD_ERROR);
+      }
     })();
     return () => { cancelled = true; };
   }, [selectedDate]);
 
+  // Reviewers need the latest draft on entry, not after one full poll delay.
+  // The ref records the previous mode so mounting in entry mode stays quiet.
+  const wasReviewMode = useRef(reviewMode);
   useEffect(() => {
-    const id = setInterval(async () => {
+    const enteringReview = reviewMode && !wasReviewMode.current;
+    wasReviewMode.current = reviewMode;
+    let cancelled = false;
+    const refreshDraft = async () => {
       if (document.visibilityState !== "visible" || navigator.onLine === false) return;
       try {
         const draft = await parseResponse(
-          await apiGet(`/dftc/arrival-draft?reporting_date=${selectedDate}`)
+          await apiGet(`/dftc/arrival-draft?reporting_date=${selectedDate}`, { timeoutMs: 30000 })
         );
-        if (!draft?.id || (draft.version || 0) <= arrivalDraftVersionRef.current) return;
-        arrivalDraftVersionRef.current = draft.version;
+        // A response for a day the user has already left must not land.
+        if (cancelled || arrivalDraftStateRef.current.selectedDate !== selectedDate) return;
+        setSaveError("");
+        const version = draft?.version || 0;
+        if (!draft?.id || version < arrivalDraftVersionRef.current) {
+          arrivalDraftVersionRef.current = 0;
+          return;
+        }
+        if (version === arrivalDraftVersionRef.current) return;
+        arrivalDraftVersionRef.current = version;
         const encoderUid = draft.encoded_by_user_id || draft.updated_by_user_id || draft.payload?.encoded_by_user_id;
         const encoderName = draft.encoded_by || draft.payload?.encoded_by;
         const encoderRole = draft.encoded_by_role || draft.payload?.encoded_by_role;
@@ -1211,10 +1248,24 @@ export default function DFTCArrivalInput() {
         setCustomVariants(payload.customVariants || {});
         setCustomCommodities(migrateDraftCommodities(payload.customCommodities || {}));
         setHasDraft(true);
-      } catch { /* shared polling is best effort */ }
-    }, 15000);
-    return () => clearInterval(id);
-  }, [selectedDate]);
+      } catch {
+        if (cancelled) return;
+        // Keep the cells on screen: a failed poll is not a discard.
+        setSaveError(DRAFT_LOAD_ERROR);
+      }
+    };
+    if (enteringReview) refreshDraft();
+    const id = setInterval(() => { refreshDraft(); }, 3000);
+    const refreshOnReturn = () => { refreshDraft(); };
+    document.addEventListener("visibilitychange", refreshOnReturn);
+    window.addEventListener("focus", refreshOnReturn);
+    return () => {
+      cancelled = true;
+      clearInterval(id);
+      document.removeEventListener("visibilitychange", refreshOnReturn);
+      window.removeEventListener("focus", refreshOnReturn);
+    };
+  }, [selectedDate, reviewMode]);
 
   async function discardDraft() {
     try {
@@ -1754,6 +1805,16 @@ export default function DFTCArrivalInput() {
     return null;
   }
 
+  const saveErrorAlert = saveError ? (
+    <div
+      role="alert"
+      className="mb-2 flex items-start gap-1.5 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-[12px] text-red-700"
+    >
+      <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-px" />
+      {saveError}
+    </div>
+  ) : null;
+
   // ── RENDER REVIEW MODE ─────────────────────────────────────────────────────
   if (reviewMode) {
     const currentTab = ARRIVAL_MARKET_TABS.find((t) => t.id === activeTabId) || ARRIVAL_MARKET_TABS[0];
@@ -2106,15 +2167,7 @@ export default function DFTCArrivalInput() {
           </div>
 
           <div className="pt-2">
-            {saveError && (
-              <div
-                role="alert"
-                className="mb-2 flex items-start gap-1.5 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-[12px] text-red-700"
-              >
-                <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-px" />
-                {saveError}
-              </div>
-            )}
+            {saveErrorAlert}
             {reportingDateError && (
               <p
                 role="alert"
@@ -2197,6 +2250,7 @@ export default function DFTCArrivalInput() {
   // ── RENDER DATA INPUT MODE ─────────────────────────────────────────────────
   return (
     <div className="px-3 xs:px-4 sm:px-6 md:px-8 lg:px-10 py-4 sm:py-5 pb-24 md:pb-8 max-w-[1440px] mx-auto" style={{ overflowX: "hidden" }}>
+      {saveErrorAlert}
       {/* Draft restoration banner */}
       {hasDraft && !draftDismissed && (
         <DFTCNotificationBanner

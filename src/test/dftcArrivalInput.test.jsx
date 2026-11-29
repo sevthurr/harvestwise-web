@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, waitFor, fireEvent, within } from '@testing-library/react';
+import { render, screen, waitFor, fireEvent, act, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import DFTCArrivalInput from '../app/dftc/pages/DFTCArrivalInput';
@@ -441,6 +441,98 @@ describe('DFTCArrivalInput Unified Entry & Excel-Aligned Review', () => {
     expect(mockNavigate).not.toHaveBeenCalledWith('/dftc/input', expect.anything());
     expect(screen.getByText('Add Arrival Volume — Review')).toBeInTheDocument();
     expect(screen.getAllByText(/800/).length).toBeGreaterThan(0);
+  });
+
+  it('fetches the shared draft on entering review mode and then polls every 3 s', async () => {
+    vi.useFakeTimers();
+    try {
+      const base = mockFetch();
+      global.fetch = base;
+      renderDFTCArrivalInput();
+
+      const draftGets = () => base.mock.calls.filter(([url, opts]) =>
+        url.includes('/dftc/arrival-draft?') && opts?.method === 'GET').length;
+      // Let the mount draft load settle before taking a baseline count.
+      for (let i = 0; i < 20 && draftGets() === 0; i += 1) {
+        await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+      }
+      expect(draftGets()).toBeGreaterThan(0);
+      for (let i = 0; i < 5; i += 1) {
+        await act(async () => { await Promise.resolve(); });
+      }
+      const beforeReview = draftGets();
+
+      fireEvent.click(screen.getByText(/Lowland Vegetables/i).closest('button'));
+      fireEvent.change(screen.getAllByPlaceholderText('0')[0], { target: { value: '500' } });
+      fireEvent.click(screen.getByRole('button', { name: /Review Entered Data/i }));
+      // Flush microtasks only: the review fetch must not depend on a timer.
+      for (let i = 0; i < 5; i += 1) {
+        await act(async () => { await Promise.resolve(); });
+      }
+      expect(draftGets()).toBe(beforeReview + 1);
+
+      await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+      expect(draftGets()).toBe(beforeReview + 2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe('DFTCArrivalInput shared draft readiness', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    localStorage.clear();
+  });
+
+  it('refreshes the shared draft on window focus and surfaces a failed GET', async () => {
+    let draftGets = 0;
+    let failDraft = false;
+    const base = mockFetch();
+    global.fetch = vi.fn(async (url, opts) => {
+      if (url.includes('/dftc/arrival-draft?')) {
+        draftGets += 1;
+        if (failDraft) {
+          const err = new Error('Request timed out');
+          err.name = 'TimeoutError';
+          throw err;
+        }
+      }
+      return base(url, opts);
+    });
+
+    renderDFTCArrivalInput();
+    await waitFor(() => expect(draftGets).toBeGreaterThan(0));
+    expect(screen.queryByText(/Could not load the shared arrival draft/i)).toBeNull();
+
+    failDraft = true;
+    fireEvent.focus(window);
+
+    await waitFor(() => {
+      expect(screen.getByText(/Could not load the shared arrival draft/i)).toBeInTheDocument();
+    });
+  });
+
+  it('does not report autosave success when the shared draft PUT returns 409', async () => {
+    const base = mockFetch();
+    global.fetch = vi.fn(async (url, opts) => {
+      if (url.includes('/dftc/arrival-draft') && opts?.method === 'PUT') {
+        return { ok: false, status: 409, json: async () => ({ detail: 'Draft version conflict' }) };
+      }
+      return base(url, opts);
+    });
+
+    renderDFTCArrivalInput();
+    fireEvent.click(screen.getByText(/Lowland Vegetables/i).closest('button'));
+    fireEvent.change(screen.getAllByPlaceholderText('0')[0], { target: { value: '500' } });
+
+    await waitFor(() => {
+      expect(global.fetch.mock.calls.some(([u, o]) => u.includes('/dftc/arrival-draft') && o?.method === 'PUT')).toBe(true);
+    }, { timeout: 3000 });
+    await waitFor(() => {
+      expect(screen.getByText(/Draft conflict: another inputter updated this draft/i)).toBeInTheDocument();
+    }, { timeout: 3000 });
+    expect(screen.queryByText('Draft autosaved')).toBeNull();
   });
 });
 

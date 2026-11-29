@@ -35,7 +35,7 @@ import { CommodityIllustration, COMMODITY_REGISTRY } from "../../global/componen
 import { HW_NAME_TO_ID as _HW_NAME_TO_ID } from "../../global/data/commodities";
 import { apiDelete, apiGet, apiPost, apiPut, parseResponse } from "../../global/api";
 import DFTCNotificationBanner from "../components/DFTCNotificationBanner";
-import { capitalizeNameInput } from "../../global/utils/apiTransforms";
+import { capitalizeNameInput, manilaTodayIso } from "../../global/utils/apiTransforms";
 import { useDftcCatalog } from "../../global/hooks/useDftcCatalog";
 import { useDftcStaff } from "../../global/hooks/useDftcStaff";
 import { useAuth } from "../../global/contexts/AuthContext";
@@ -75,6 +75,8 @@ const BANK_BG = "#ffeb9c";
 const DFTC_BG = "#dae8fc";
 
 const EMPTY_SAMPLES = ["", "", "", "", ""];
+
+const DRAFT_LOAD_ERROR = "Could not load the shared price draft. Check your connection and try again.";
 
 function emptyField(uom = "kg") {
   return {
@@ -199,7 +201,7 @@ function localToday() {
 }
 
 function isFutureDate(dateStr) {
-  return Boolean(dateStr && dateStr > localToday());
+  return Boolean(dateStr && dateStr > manilaTodayIso());
 }
 
 /** Returns true if at least one sample is a valid non-empty number */
@@ -985,7 +987,7 @@ function DFTCPriceInput() {
   // Input through React Query so both pages issue at most one request.
   const { data: catalogData } = useDftcCatalog();
 
-  const [selectedDate, setSelectedDate] = useState(() => navState?.date || localToday());
+  const [selectedDate, setSelectedDate] = useState(() => navState?.date || manilaTodayIso());
   const [activeTabId, setActiveTabId] = useState("bangkerohan-retail");
 
   // Single unified state dictionary storing entered fields across ALL market tabs
@@ -1142,9 +1144,10 @@ function DFTCPriceInput() {
   // is nowhere to put the row, so a draft that references one must not
   // re-fetch the catalogue on every poll.
   const unplaceableRef = useRef(new Set());
-  // Tracks whether the initial catalog-driven prefill has run, so catalog
-  // refetches (60s, window focus) update the map without re-triggering prefill.
-  const prefillInitRef = useRef(false);
+  // The day prefill runs once on mount, even when the catalogue has not
+  // answered: a slow or failed catalogue must not hide the shared draft.
+  const prefillAttemptedRef = useRef(false);
+  const prefillCatalogRef = useRef(false);
   // Stable identity for the commodity resolver: the prefill module keys its
   // session memo on it, so a fresh closure per render would defeat the cache.
   // It only reads catalogRef, which never changes identity.
@@ -1340,6 +1343,15 @@ function DFTCPriceInput() {
     } catch {}
   }
 
+  // Load the day once on mount. Waiting for the catalogue made a failed
+  // `/dftc/commodities` request hide the shared draft entirely.
+  useEffect(() => {
+    if (prefillAttemptedRef.current) return;
+    prefillAttemptedRef.current = true;
+    loadDayPrefill(draftRef.current.selectedDate, { preserveEdits: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   // Apply the shared catalog query data when it arrives. Both the mount load
   // and the periodic refetch (60s, window focus) are handled by the shared
   // useDftcCatalog hook, so there is only one network request across both
@@ -1348,21 +1360,19 @@ function DFTCPriceInput() {
     if (!catalogData) return;
     applyCatalogItems(catalogData);
     addCatalogRows(catalogData.map((item) => item.id), catalogData);
-    // Load the day prefill on the first catalog arrival only — subsequent
-    // refetches just update the map, they do not re-trigger prefill.
-    // The ref below tracks whether the initial prefill has run.
-    if (!prefillInitRef.current) {
-      prefillInitRef.current = true;
+    if (prefillAttemptedRef.current && !prefillCatalogRef.current) {
+      prefillCatalogRef.current = true;
+      // The mount snapshot was built and cached before the id map existed, so
+      // its rows were dropped. Rebuild it once with the catalogue now in place.
+      clearPrefillCache();
       loadDayPrefill(draftRef.current.selectedDate, { preserveEdits: true });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [catalogData]);
 
-  // Push every dirty field to the shared draft. Keep one request per cell so
-  // two inputters never overwrite each other wholesale, but run independent
-  // cells concurrently so a flush takes roughly one request round-trip rather
-  // than one round-trip per edited cell. A 409 on one cell does not discard
-  // the rest.
+  // Push one dirty-cell batch per flush. Per-cell results keep the conflict
+  // unit at one cell, so two inputters never overwrite each other wholesale.
+  // A 409 on one cell does not discard the rest.
   const pushInFlightRef = useRef(null);
   const pushDraftCells = useCallback(() => {
     const flush = async () => {
@@ -1485,55 +1495,65 @@ function DFTCPriceInput() {
         });
       }
     };
-    await Promise.all(cleared.map(async ({ key, params }) => {
-      try {
-        const qs = new URLSearchParams(params).toString();
-        await apiDelete(`/dftc/price-draft/cell?${qs}`);
+    const res = await parseResponse(await apiPut("/dftc/price-draft/cells", {
+      reporting_date: live.selectedDate,
+      // The server uses this token only to reject writes after a discard. It
+      // does not block saves to a different cell by another inputter.
+      cells: pending.map(({ cell }) => ({
+        ...cell,
+        expected_draft_updated_at: draftUpdatedAtRef.current,
+      })),
+      clears: cleared.map(({ params }) => params),
+    }, { timeoutMs: 30000 }));
+    if (!Array.isArray(res?.results)) throw new Error("Invalid draft batch response.");
+    if (res.draft_updated_at) draftUpdatedAtRef.current = res.draft_updated_at;
+    for (const r of res.results) {
+      if (r.op === "upsert") {
+        const entry = pending[r.index];
+        if (!entry) {
+          lastSaveError = new Error("Draft batch result has no matching cell.");
+          continue;
+        }
+        const { key, cell } = entry;
         const tabId = key.split("|")[0];
         const vid = key.slice(tabId.length + 1);
-        draftMetaRef.current[tabId]?.delete(vid);
-        clearedSuccessfully.push(key);
-      } catch (err) {
-        if (err?.status === 409 || err?.statusCode === 409) {
-          acknowledgeConflict(key, err?.detail);
-          conflict = "Someone else edited these prices while you were typing. Review the values and try again.";
-        } else {
-          console.error("Draft cell delete failed:", err);
-        }
-      }
-    }));
-    await Promise.all(pending.map(async ({ key, cell }) => {
-      try {
-        const res = await parseResponse(await apiPut("/dftc/price-draft/cell", {
-          ...cell,
-          // The server uses this only to reject writes after a discard. It
-          // does not block saves to a different cell by another inputter.
-          expected_draft_updated_at: draftUpdatedAtRef.current,
-        }));
-        if (res?.draft_updated_at) draftUpdatedAtRef.current = res.draft_updated_at;
-        const tabId = key.split("|")[0];
-        const vid = key.slice(tabId.length + 1);
-        if (res?.version !== undefined && draftMetaRef.current[tabId]) {
-          draftMetaRef.current[tabId].set(vid, {
-            commodity_id: res.commodity_id,
-            uom: res.uom,
-            version: res.version,
-            updatedBy: res.updated_by_user_id,
-          });
-        }
-        savedSuccessfully.push({ key, cell });
-      } catch (err) {
-        if (err?.status === 409 || err?.statusCode === 409) {
-          acknowledgeConflict(key, err?.detail);
-          conflict = err?.detail?.code === "draft_discarded"
+        if (r.status === "applied") {
+          if (draftMetaRef.current[tabId] && r.version !== undefined) {
+            draftMetaRef.current[tabId].set(vid, {
+              commodity_id: r.commodity_id,
+              uom: r.uom,
+              version: r.version,
+              updatedBy: r.updated_by_user_id,
+            });
+          }
+          savedSuccessfully.push({ key, cell });
+        } else if (r.status === "conflict") {
+          acknowledgeConflict(key, r.detail);
+          conflict = r.detail?.code === "draft_discarded"
             ? "The shared draft was discarded by the other inputter."
             : "Someone else edited these prices while you were typing. Review the values and try again.";
         } else {
-          console.error("Draft cell autosave failed:", err);
-          lastSaveError = err;
+          lastSaveError = new Error(`Unexpected draft batch status: ${r.status}`);
         }
+      } else if (r.op === "clear") {
+        const entry = cleared[r.index];
+        if (!entry) {
+          lastSaveError = new Error("Draft batch result has no matching clear.");
+          continue;
+        }
+        if (r.status === "applied" || r.status === "noop") {
+          const key = entry.key;
+          const tabId = key.split("|")[0];
+          const vid = key.slice(tabId.length + 1);
+          draftMetaRef.current[tabId]?.delete(vid);
+          clearedSuccessfully.push(key);
+        } else {
+          lastSaveError = new Error(`Unexpected draft batch status: ${r.status}`);
+        }
+      } else {
+        lastSaveError = new Error(`Unexpected draft batch op: ${r.op}`);
       }
-    }));
+    }
     // A successful autosave is no longer a local edit. Clearing this marker is
     // important: it lets a discard made by the other inputter remove the same
     // value from this form on the next shared-draft poll. Keep the marker only
@@ -1587,15 +1607,17 @@ function DFTCPriceInput() {
 
     let data;
     try {
-      data = await parseResponse(await apiGet(`/dftc/price-draft?reporting_date=${date}`));
+      data = await parseResponse(await apiGet(`/dftc/price-draft?reporting_date=${date}`, { timeoutMs: 30000 }));
     } catch {
-      // Offline or a server error: keep what is on screen and say nothing.
+      // Keep the cells on screen: a failed poll is not a discard.
+      setSaveError(DRAFT_LOAD_ERROR);
       return false;
     }
     if (!data || !Array.isArray(data.cells)) return false;
     // The user may have switched days while the request was in flight. A
     // response for the old day must never land on the new one's form.
     if (draftRef.current.selectedDate !== date) return false;
+    setSaveError("");
 
     const remoteDraftToken = data.updated_at || null;
     if (data.encoded_by_user_id || data.encoded_by) {
@@ -1706,15 +1728,25 @@ function DFTCPriceInput() {
   const syncRef = useRef(syncSharedDraft);
   useEffect(() => { syncRef.current = syncSharedDraft; }, [syncSharedDraft]);
 
+  // Reviewers need the latest draft on entry, not after one full poll delay.
+  // The ref records the previous mode so mounting in entry mode stays quiet.
+  const wasReviewMode = useRef(reviewMode);
   useEffect(() => {
+    const enteringReview = reviewMode && !wasReviewMode.current;
+    wasReviewMode.current = reviewMode;
     if (draftFinalized) return;
+    if (enteringReview &&
+        (typeof document === "undefined" || document.visibilityState === "visible") &&
+        (typeof navigator === "undefined" || navigator.onLine !== false)) {
+      syncRef.current().catch(() => { });
+    }
     const id = setInterval(() => {
       // A hidden tab or an offline device must not spend the user's battery
       // on a request nobody is waiting for.
       if (typeof document !== "undefined" && document.visibilityState !== "visible") return;
       if (typeof navigator !== "undefined" && navigator.onLine === false) return;
       syncRef.current().catch(() => { });
-    }, 10000);
+    }, 3000);
     const refreshOnReturn = () => {
       if (document.visibilityState === "visible" && navigator.onLine !== false) {
         syncRef.current().catch(() => { });
@@ -1727,7 +1759,7 @@ function DFTCPriceInput() {
       document.removeEventListener("visibilitychange", refreshOnReturn);
       window.removeEventListener("focus", refreshOnReturn);
     };
-  }, [draftFinalized]);
+  }, [draftFinalized, reviewMode]);
 
   // Commodity catalogue live-sync is now handled by the shared useDftcCatalog
   // hook above, which refetches every 60 seconds and on window focus. The old
@@ -1888,8 +1920,9 @@ function DFTCPriceInput() {
       let draftMeta = emptyTabMaps();
       let draftFinalized = false;
       try {
-        const draftRes = await apiGet(`/dftc/price-draft?reporting_date=${date}`);
+        const draftRes = await apiGet(`/dftc/price-draft?reporting_date=${date}`, { timeoutMs: 30000 });
         const draftData = await parseResponse(draftRes);
+        setSaveError("");
         if (draftData && Array.isArray(draftData.cells)) {
           draftUpdatedAtRef.current = draftData.updated_at || null;
           draftFinalized = draftData.status === "saved";
@@ -1926,7 +1959,9 @@ function DFTCPriceInput() {
             }
           }
         }
-      } catch { /* draft load is best-effort */ }
+      } catch {
+        setSaveError(DRAFT_LOAD_ERROR);
+      }
 
       const snap = await loadPrefillSnapshot(date, stableResolverRef.current);
       // A slow response for a date the user has already moved off of.
@@ -2823,6 +2858,16 @@ function DFTCPriceInput() {
     );
   }
 
+  const saveErrorAlert = saveError ? (
+    <div
+      role="alert"
+      className="mb-2 flex items-start gap-1.5 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-[12px] text-red-700"
+    >
+      <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-px" />
+      {saveError}
+    </div>
+  ) : null;
+
   // ═══════════════════════════════════════════════════════════════════════════
   // REVIEW MODE: Consolidated Image 2 DFTC Price Monitoring Table
   // ═══════════════════════════════════════════════════════════════════════════
@@ -3276,15 +3321,7 @@ function DFTCPriceInput() {
                 {draftConflict}
               </div>
             )}
-            {saveError && (
-              <div
-                role="alert"
-                className="mb-2 flex items-start gap-1.5 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-[12px] text-red-700"
-              >
-                <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-px" />
-                {saveError}
-              </div>
-            )}
+            {saveErrorAlert}
             {dateError && (
               <p
                 role="alert"
@@ -3380,6 +3417,7 @@ function DFTCPriceInput() {
   // ═══════════════════════════════════════════════════════════════════════════
   return (
     <div className="px-3 xs:px-4 sm:px-6 md:px-8 lg:px-10 py-4 sm:py-5 pb-24 md:pb-8 max-w-[1440px] mx-auto" style={{ overflowX: "hidden" }}>
+      {saveErrorAlert}
       {/* Draft restore banner */}
       {hasDraft && !draftDismissed && (
         <DFTCNotificationBanner

@@ -102,6 +102,26 @@ beforeEach(() => {
 });
 
 describe("Farmer dashboard price trends", () => {
+  it("shows the list trend while optional detail data is still loading", async () => {
+    getPriceListMock.mockResolvedValue({
+      items: [{
+        commodity_id: "COM-0025",
+        name: "Lettuce",
+        base_name: "Lettuce",
+        unit_of_measure: "kg",
+        is_top10: true,
+        prices: { bangkerohan_retail: 150 },
+        historical_movement: "Rising",
+      }],
+    });
+    getPriceDetailMock.mockImplementation(() => new Promise(() => {}));
+
+    renderDashboard();
+
+    expect(await screen.findByText("Rising")).toBeInTheDocument();
+    expect(screen.queryByText("Loading trend")).not.toBeInTheDocument();
+  });
+
   it("uses the same series-specific trend API as the Prices page", async () => {
     renderDashboard();
 

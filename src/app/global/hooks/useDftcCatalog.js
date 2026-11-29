@@ -20,7 +20,7 @@ export function useDftcCatalog() {
   return useQuery({
     queryKey: ["dftc", "commodities"],
     queryFn: async () => {
-      const res = await apiGet("/dftc/commodities");
+      const res = await apiGet("/dftc/commodities", { timeoutMs: 30000 });
       const data = await parseResponse(res);
       return Array.isArray(data) ? data : data?.items ?? [];
     },
