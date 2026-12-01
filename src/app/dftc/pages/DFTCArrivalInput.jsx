@@ -108,7 +108,6 @@ const MONTHS = [
 // Market tabs for Arrival Volume manual encoding
 export const ARRIVAL_MARKET_TABS = [
   { id: "dftc-arrival", label: "DFTC Arrival", sourceId: "dftc_volume", market: "DFTC" },
-  { id: "bankerohan-arrival", label: "Bankerohan Arrival", sourceId: "bankerohan", market: "Bankerohan" },
 ];
 
 // Authentic Excel Fills & Borders from DFTC-VOLUME-2025-Final.xlsx (OVERALL TOTAL sheet)
@@ -730,12 +729,11 @@ export default function DFTCArrivalInput() {
 
   // Selected daily date (no future dates allowed)
   const [selectedDate, setSelectedDate] = useState(() => navState?.date ?? manilaTodayIso());
-  const [activeTabId, setActiveTabId] = useState(() => navState?.activeTab || ARRIVAL_MARKET_TABS[0].id);
+  const [activeTabId, setActiveTabId] = useState(() => ARRIVAL_MARKET_TABS[0].id);
 
-  // Tab fields: separate arrival data for DFTC Arrival and Bankerohan Arrival
+  // Arrival data for the DFTC Arrival input
   const [tabFields, setTabFields] = useState(() => ({
-    "dftc-arrival": {},
-    "bankerohan-arrival": {}
+    "dftc-arrival": {}
   }));
 
   const fields = useMemo(() => tabFields[activeTabId] || {}, [tabFields, activeTabId]);
@@ -1148,9 +1146,8 @@ export default function DFTCArrivalInput() {
       if (raw) {
         const d = JSON.parse(raw);
         if (d.selectedDate) setSelectedDate(d.selectedDate);
-        if (d.activeTabId) setActiveTabId(d.activeTabId);
-        if (d.tabFields) setTabFields(d.tabFields);
-        else if (d.fields) setTabFields({ "dftc-arrival": d.fields, "bankerohan-arrival": {} });
+        if (d.tabFields) setTabFields({ "dftc-arrival": d.tabFields["dftc-arrival"] || {} });
+        else if (d.fields) setTabFields({ "dftc-arrival": d.fields });
         if (d.customVariants) setCustomVariants(d.customVariants);
         if (d.customCommodities) setCustomCommodities(migrateDraftCommodities(d.customCommodities));
       }
@@ -1193,8 +1190,8 @@ export default function DFTCArrivalInput() {
             }
           }
           const payload = draft.payload || {};
-          if (payload.tabFields) setTabFields(payload.tabFields);
-          else if (payload.fields) setTabFields({ "dftc-arrival": payload.fields, "bankerohan-arrival": {} });
+          if (payload.tabFields) setTabFields({ "dftc-arrival": payload.tabFields["dftc-arrival"] || {} });
+          else if (payload.fields) setTabFields({ "dftc-arrival": payload.fields });
           setCustomVariants(payload.customVariants || {});
           setCustomCommodities(migrateDraftCommodities(payload.customCommodities || {}));
           setHasDraft(true);
@@ -1243,8 +1240,8 @@ export default function DFTCArrivalInput() {
           }
         }
         const payload = draft.payload || {};
-        if (payload.tabFields) setTabFields(payload.tabFields);
-        else if (payload.fields) setTabFields({ "dftc-arrival": payload.fields, "bankerohan-arrival": {} });
+        if (payload.tabFields) setTabFields({ "dftc-arrival": payload.tabFields["dftc-arrival"] || {} });
+        else if (payload.fields) setTabFields({ "dftc-arrival": payload.fields });
         setCustomVariants(payload.customVariants || {});
         setCustomCommodities(migrateDraftCommodities(payload.customCommodities || {}));
         setHasDraft(true);
@@ -1277,7 +1274,7 @@ export default function DFTCArrivalInput() {
       localStorage.removeItem("dftc_arrival_draft");
       localStorage.removeItem("dftc_arrival_draft_data");
     } catch { }
-    setTabFields({ "dftc-arrival": {}, "bankerohan-arrival": {} });
+    setTabFields({ "dftc-arrival": {} });
   }
 
   function handleDateChange(newDate) {
@@ -1741,7 +1738,6 @@ export default function DFTCArrivalInput() {
       setSaveProgressStage("Arrival volume data saved successfully!");
 
       queryClient.invalidateQueries({ queryKey: ["dftc", "submissions"] });
-      queryClient.invalidateQueries({ queryKey: ["dftc-submissions"] });
       queryClient.invalidateQueries({ queryKey: ["dftc-arrival-report-preview"] });
       queryClient.invalidateQueries({ queryKey: ["dftc", "home"] });
       queryClient.invalidateQueries({ queryKey: ["dftc-trends-arrivals"] });
@@ -1817,8 +1813,6 @@ export default function DFTCArrivalInput() {
 
   // ── RENDER REVIEW MODE ─────────────────────────────────────────────────────
   if (reviewMode) {
-    const currentTab = ARRIVAL_MARKET_TABS.find((t) => t.id === activeTabId) || ARRIVAL_MARKET_TABS[0];
-
     return (
       <div className="px-3 xs:px-4 sm:px-6 md:px-8 lg:px-10 py-4 sm:py-5 pb-24 md:pb-8 max-w-[1440px] mx-auto" style={{ overflowX: "hidden" }}>
         {/* Top bar with back button */}
@@ -1837,7 +1831,7 @@ export default function DFTCArrivalInput() {
         </div>
 
         <p className="text-[13px] text-[var(--hw-neutral-700)] mb-4 pl-8">
-          {currentTab.label === "Bankerohan Arrival" ? "Bankerohan Public Market" : "Davao Food Terminal Complex"} · Volume of Commodities Dropped · {effectivePeriodInfo.subtitle}
+          Davao Food Terminal Complex · Volume of Commodities Dropped · {effectivePeriodInfo.subtitle}
         </p>
 
         {/* Info Banner */}
@@ -1938,10 +1932,10 @@ export default function DFTCArrivalInput() {
         <div className="bg-white rounded-2xl border border-[var(--hw-neutral-200)] shadow-[var(--shadow-xs)] p-2.5 sm:p-6 mb-6">
           <div className="text-center mb-4">
             <h2 className="text-[14px] sm:text-[15px] font-bold text-black uppercase tracking-wide">
-              {currentTab.label === "Bankerohan Arrival" ? "Bankerohan Public Market" : "Davao Food Terminal Complex"}
+              Davao Food Terminal Complex
             </h2>
             <p className="text-[12px] sm:text-[13px] font-bold text-black mt-0.5 uppercase tracking-wide">
-              VOLUME (KG) OF COMMODITIES DROPPED AT {currentTab.label === "Bankerohan Arrival" ? "BANKEROHAN" : "DFTC"}
+              VOLUME (KG) OF COMMODITIES DROPPED AT DFTC
             </p>
             <p className="text-[12px] font-medium text-[var(--hw-neutral-700)]">
               {effectivePeriodInfo.subtitle}
@@ -2313,10 +2307,10 @@ export default function DFTCArrivalInput() {
         </p>
       </div>
 
-      {/* Tab Navigation for Arrival Markets (DFTC Arrival & Bankerohan Arrival) + Editable Date Picker */}
+      {/* Tab Navigation for Arrival Market + Editable Date Picker */}
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pt-1 mb-4">
         {/* Arrival Market Tabs */}
-        <div className="flex-1 min-w-0 grid grid-cols-2 sm:flex rounded-lg border border-[var(--hw-neutral-200)] overflow-hidden bg-white shadow-[var(--shadow-xs)]">
+        <div className="flex-1 min-w-0 grid grid-cols-1 sm:flex rounded-lg border border-[var(--hw-neutral-200)] overflow-hidden bg-white shadow-[var(--shadow-xs)]">
           {ARRIVAL_MARKET_TABS.map((tab) => {
             const active = activeTabId === tab.id;
             const count = getTabCount(tab.id);

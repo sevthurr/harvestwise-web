@@ -36,5 +36,5 @@ export const plantingGuide = {
   "variety_duration_summary": "Karaniwang tumatagal ang {variety} ng humigit-kumulang {duration} bago anihin.",
   "harvest_window_summary": "Inaasahang panahon ng ani: {start_date} hanggang {end_date}",
   "weather_note": "Pinakamahusay tumubo ang {crop_name} sa {condition} na kondisyon.",
-  "no_variety_note": "Walang partikular na barayti na napili. Ipinapakita ang karaniwang gabay para sa {crop_name}."
+  "no_variety_note": "Walang partikular na klase na napili. Ipinapakita ang karaniwang gabay para sa {crop_name}."
 };

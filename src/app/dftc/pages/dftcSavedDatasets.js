@@ -218,7 +218,7 @@ export function buildSavedDatasetsList(
 
       const recCount = Math.max(
         sub.record_count ?? 0,
-        (sub.analytics_records?.length || 0) + (sub.other_records?.length || 0)
+        (sub.analytics_supported_count ?? 0) + (sub.other_commodity_count ?? 0)
       );
 
       const isToday = isSubmissionToday(sub, todayStr);
@@ -239,8 +239,6 @@ export function buildSavedDatasetsList(
         periodStartDate: sub.period_start_date || null,
         periodEndDate: sub.period_end_date || null,
         priceType: priceTypeCapitalized || null,
-        analyticsRecords: sub.analytics_records || [],
-        otherRecords: sub.other_records || [],
         dataName,
         name: dataName,
         dataType,
@@ -276,19 +274,14 @@ export function buildSavedDatasetsList(
 
   // Add consolidated manual price monitoring files
   for (const [dateStr, subs] of manualPricesByDate.entries()) {
-    const distinctCommodities = new Set();
-    for (const s of subs) {
-      for (const r of s.analytics_records || []) {
-        if (r.commodity_name) distinctCommodities.add(r.commodity_name);
-      }
-      for (const r of s.other_records || []) {
-        if (r.commodity_name) distinctCommodities.add(r.commodity_name);
-      }
-    }
+    const distinctCommodityCount = subs.reduce(
+      (acc, s) => Math.max(acc, s.distinct_commodity_count ?? 0),
+      0
+    );
     const sumRecords = subs.reduce((acc, s) => acc + (s.record_count ?? 0), 0);
     const totalRecords = Math.max(
       sumRecords,
-      distinctCommodities.size,
+      distinctCommodityCount,
       dateStr === todayStr ? (todayReportRecordCount || 0) : 0
     );
 

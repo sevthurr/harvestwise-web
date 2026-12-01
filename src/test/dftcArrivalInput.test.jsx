@@ -83,12 +83,12 @@ describe('DFTCArrivalInput Unified Entry & Excel-Aligned Review', () => {
     localStorage.clear();
   });
 
-  it('renders market tabs (DFTC Arrival, Bankerohan Arrival), does NOT render retail or wholesale tabs, and renders daily date picker and categories', async () => {
+  it('renders only the DFTC Arrival input, without Bankerohan, retail, or wholesale options', async () => {
     renderDFTCArrivalInput();
 
     expect(screen.getByText('Add Arrival Volume')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /DFTC Arrival/i })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Bankerohan Arrival/i })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Bankerohan Arrival/i })).toBeNull();
 
     // Retail and Wholesale must NOT be present
     expect(screen.queryByRole('button', { name: /Retail/i })).toBeNull();
@@ -101,7 +101,7 @@ describe('DFTCArrivalInput Unified Entry & Excel-Aligned Review', () => {
     expect(screen.getByText(/Highland Vegetables/i)).toBeInTheDocument();
   });
 
-  it('allows switching between DFTC Arrival and Bankerohan Arrival tabs with independent entry counts', async () => {
+  it('records arrival volume under DFTC Arrival', async () => {
     renderDFTCArrivalInput();
 
     // Expand category
@@ -112,17 +112,9 @@ describe('DFTCArrivalInput Unified Entry & Excel-Aligned Review', () => {
     const inputs = screen.getAllByPlaceholderText('0');
     fireEvent.change(inputs[0], { target: { value: '500' } });
 
-    // Switch to Bankerohan Arrival tab
-    const bankerohanTab = screen.getByRole('button', { name: /Bankerohan Arrival/i });
-    fireEvent.click(bankerohanTab);
-
-    // Enter volume for Bankerohan Arrival
-    const bankInputs = screen.getAllByPlaceholderText('0');
-    fireEvent.change(bankInputs[0], { target: { value: '300' } });
-
-    // Review hyperlink should show total commodities entered across tabs
+    // Review hyperlink should show the DFTC commodity entry
     await waitFor(() => {
-      expect(screen.getByRole('button', { name: /^Review \(2\)/i })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /^Review \(1\)/i })).toBeInTheDocument();
     });
   });
 
@@ -151,7 +143,7 @@ describe('DFTCArrivalInput Unified Entry & Excel-Aligned Review', () => {
 
     // Market tabs in review mode
     expect(screen.getByRole('button', { name: /^DFTC Arrival/i })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /^Bankerohan Arrival/i })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Bankerohan Arrival/i })).toBeNull();
 
     // Excel table headers and summary cards
     expect(screen.getAllByText(/Farm Source/i).length).toBeGreaterThanOrEqual(2);

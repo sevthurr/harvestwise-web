@@ -161,7 +161,7 @@ describe('DFTCInput Submit Data Page', () => {
     });
   });
 
-  it('opens preview when clicking a File Upload row so user can preview and export files', async () => {
+  it('opens submission details when clicking a File Upload row', async () => {
     renderDFTCInput();
 
     await waitFor(() => {
@@ -172,9 +172,8 @@ describe('DFTCInput Submit Data Page', () => {
     const fileUploadRow = fileUploadRows[0].closest('tr') || fileUploadRows[0].closest('button');
     fireEvent.click(fileUploadRow);
 
-    await waitFor(() => {
-      expect(screen.getByText('Preview Daily Report')).toBeInTheDocument();
-    });
+    expect(mockNavigate).toHaveBeenCalledWith('/dftc/submissions/sub-file-upload-1');
+    expect(screen.queryByText('Preview Daily Report')).not.toBeInTheDocument();
   });
 
   it('completely omits Commodity Records section and related controls', async () => {
