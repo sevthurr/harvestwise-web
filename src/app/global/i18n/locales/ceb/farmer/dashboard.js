@@ -15,7 +15,7 @@ export const dashboard = {
   good_crops_title: "Maayong gulay nga itanom karong {month}",
   my_preferred_crops_title: "Akong mga paboritong tanom",
   good_option_badge: "Maayong kapilian",
-  good_variety_prefix: "Maayong barayti: {variety}",
+  good_variety_prefix: "Maayong klase: {variety}",
   no_preferred_crops: "Wala pay paboritong tanom. Idugang sa imong mga setting sa profile.",
   no_advisory_for_preferred: "Wala pay impormasyon sa advisory para sa imong paboritong mga tanom.",
   reminders_title: "Mga pahinumdom sa akong tanom",

@@ -579,7 +579,7 @@ describe("DFTC Trends page prices API integration", () => {
     // Confirm no generic "No variety" option when commodity only has Diamante Big
     const varietySelect = screen.getByDisplayValue("Diamante Big");
     expect(varietySelect).toBeInTheDocument();
-    expect(screen.queryByText("Walay barayti")).not.toBeInTheDocument();
+    expect(screen.queryByText("Walay klase")).not.toBeInTheDocument();
   });
 
   it("offers a non-top-10 variety of a top-10 commodity and loads its own price detail", async () => {

@@ -1275,7 +1275,8 @@ function PriceDetailView({
   }, [historicalData, forecastData, seriesKey]);
 
   // Status config and explanation
-  const statusCfg = (priceOutlookModel && STATUS_CFG[priceOutlookModel.classification]) || STATUS_CFG.neutral;
+  const normClassification = priceOutlookModel?.classification?.toLowerCase();
+  const statusCfg = (priceOutlookModel && (STATUS_CFG[normClassification] || STATUS_CFG[priceOutlookModel.classification])) || STATUS_CFG.neutral;
   const StatusIcon = statusCfg.Icon;
   const composedExplanation = useMemo(() => {
     if (!priceOutlookModel) return "";
@@ -1324,8 +1325,39 @@ function PriceDetailView({
         defaultFallback
       );
     }
+
+    const expl = priceOutlookModel.explanation || "";
+    if (
+      expl.toLowerCase().includes("forecast midpoint is") ||
+      (priceOutlookModel.forecastMidpoint != null && priceOutlookModel.comparisonBaseline != null && !isStageSpecific)
+    ) {
+      const isAbove = expl.includes("above") || (priceOutlookModel.forecastMidpoint != null && priceOutlookModel.comparisonBaseline != null && priceOutlookModel.forecastMidpoint > priceOutlookModel.comparisonBaseline);
+      const isBelow = expl.includes("below") || (priceOutlookModel.forecastMidpoint != null && priceOutlookModel.comparisonBaseline != null && priceOutlookModel.forecastMidpoint < priceOutlookModel.comparisonBaseline);
+      const classLabel = t(statusCfg.labelKey, {}, statusCfg.fallback);
+
+      if (isAbove) {
+        return t(
+          "farmer.factors.price.forecast_midpoint_above_explanation",
+          { classification: classLabel },
+          `The forecast midpoint is above the baseline price, so the Price Outlook is classified as ${classLabel}.`
+        );
+      }
+      if (isBelow) {
+        return t(
+          "farmer.factors.price.forecast_midpoint_below_explanation",
+          { classification: classLabel },
+          `The forecast midpoint is below the baseline price, so the Price Outlook is classified as ${classLabel}.`
+        );
+      }
+      return t(
+        "farmer.factors.price.forecast_midpoint_equal_explanation",
+        { classification: classLabel },
+        `The forecast midpoint is equal to the baseline price, so the Price Outlook is classified as ${classLabel}.`
+      );
+    }
+
     return priceOutlookModel.explanation || "";
-  }, [priceOutlookModel, effectiveCropStage, dynamicForecastPrice, currentMarketPrice, dynamicForecastDiff, dynamicDirection, currentLang, t]);
+  }, [priceOutlookModel, effectiveCropStage, dynamicForecastPrice, currentMarketPrice, dynamicForecastDiff, dynamicDirection, currentLang, isStageSpecific, statusCfg, t]);
 
   const marketLabel = market === "Bangkerohan Public Market" ? "Bangkerohan" : market;
   const priceTypeLabel = priceType === "Wholesale" ? t("farmer.factors.price.wholesale", {}, "Wholesale") : t("farmer.factors.price.retail", {}, "Retail");

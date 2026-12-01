@@ -15,7 +15,7 @@ export const dashboard = {
   good_crops_title: "Magagandang gulay na itanim ngayong {month}",
   my_preferred_crops_title: "Aking mga paboritong pananim",
   good_option_badge: "Magandang pagpipilian",
-  good_variety_prefix: "Magandang barayti: {variety}",
+  good_variety_prefix: "Magandang klase: {variety}",
   no_preferred_crops: "Walang itinakdang paboritong pananim. Magdagdag sa iyong mga setting ng profile.",
   no_advisory_for_preferred: "Wala pang datos ng advisory para sa iyong mga paboritong pananim.",
   reminders_title: "Aking mga paalala sa pananim",
