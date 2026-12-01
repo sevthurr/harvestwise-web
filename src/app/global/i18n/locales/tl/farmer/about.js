@@ -14,7 +14,7 @@ export const about = {
   faq1_q: "Paano ko ia-update ang lokasyon ng aking sakahan?",
   faq1_a: "Pumunta sa Settings → Profile ng Sakahan at i-tap ang \"Gamitin ang aking lokasyon\" upang awtomatikong matukoy ang iyong lokasyon, o manu-manong baguhin ang mga field ng Lungsod, Distrito, at Barangay.",
   faq2_q: "Paano ko papalitan ang aking mga gustong pananim?",
-  faq2_a: "Pumunta sa Settings → Profile ng Sakahan at piliin o alisin ang mga pananim mula sa listahan. Maaari mo ring baguhin ang iyong gustong barayti para sa bawat pananim.",
+  faq2_a: "Pumunta sa Settings → Profile ng Sakahan at piliin o alisin ang mga pananim mula sa listahan. Maaari mo ring baguhin ang iyong gustong klase para sa bawat pananim.",
   faq3_q: "Bakit nagbabago ang mga abiso sa pagtatanim?",
   faq3_a: "Ina-update ang mga abiso batay sa kasalukuyang presyo sa merkado, lagay ng panahon, at datos sa panahon ng pananim. Ipinapakita ng mga pagbabago ang pinakabagong impormasyon sa kasalukuyan.",
   faq4_q: "Maaari ko bang gamitin ang HarvestWise kahit mahina o walang internet?",
