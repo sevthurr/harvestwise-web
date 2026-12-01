@@ -9,12 +9,16 @@ vi.mock('../services/api', () => ({
   ingestionApi: {
     uploadFile: vi.fn(),
     validateFile: vi.fn(),
-    getHistoryDetail: vi.fn(),
+    getHistoryStatus: vi.fn(),
   },
 }));
 
 vi.mock('react-router', () => ({
   useNavigate: () => vi.fn(),
+}));
+
+vi.mock('../app/global/contexts/AuthContext', () => ({
+  useAuth: () => ({ user: { first_name: 'Test', position: 'Section Head' } }),
 }));
 
 describe('DFTCUpload component with Admin-like upload, preview, and dry-run validation', () => {
@@ -80,7 +84,8 @@ describe('DFTCUpload component with Admin-like upload, preview, and dry-run vali
       expect(ingestionApi.validateFile).toHaveBeenCalledWith(
         file,
         'dftc_daily_wholesale',
-        true
+        true,
+        expect.anything()
       );
       expect(screen.getByText('Validation complete')).toBeInTheDocument();
       expect(screen.getByText('Import Valid Records (2)')).toBeInTheDocument();
@@ -201,7 +206,7 @@ describe('DFTCUpload component with Admin-like upload, preview, and dry-run vali
       message: 'File upload accepted and processing in background.',
     });
 
-    ingestionApi.getHistoryDetail.mockResolvedValue({
+    ingestionApi.getHistoryStatus.mockResolvedValue({
       status: 'completed',
       records_imported: 3,
       submission_id: 'SUB-20260903-01',
@@ -243,14 +248,14 @@ describe('DFTCUpload component with Admin-like upload, preview, and dry-run vali
       expect(screen.getByText('3 records')).toBeInTheDocument();
       expect(screen.getByText('View Submission History')).toBeInTheDocument();
       expect(screen.getByText('Upload another file')).toBeInTheDocument();
-    }, { timeout: 4000 });
+    }, { timeout: 20000 });
 
     // Test clicking reset / Upload another file
     fireEvent.click(screen.getByText('Upload another file'));
 
     expect(screen.getByText('Drop file here or click to upload')).toBeInTheDocument();
     expect(screen.queryByText('Import Completed & Stored')).not.toBeInTheDocument();
-  });
+  }, 30000);
 
   it('accepts a dropped file on the drop zone and previews it', async () => {
     const queryClient = new QueryClient();

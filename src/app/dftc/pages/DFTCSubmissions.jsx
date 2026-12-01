@@ -585,7 +585,7 @@ function DFTCHistory() {
                       <tr
                         key={r.datasetId}
                         data-highlighted={isHighlighted ? "true" : undefined}
-                        onClick={() => navigate(`/dftc/submissions/${r.datasetId}`)}
+                        onClick={() => navigate(`/dftc/submissions/${encodeURIComponent(r.datasetId)}`)}
                         className={`cursor-pointer transition-all duration-700 ease-out ${
                           isHighlighted
                             ? "bg-emerald-50/90 hover:bg-emerald-100/70 ring-1 ring-inset ring-[var(--hw-green-600)]"
@@ -646,7 +646,7 @@ function DFTCHistory() {
                 <button
                   key={r.datasetId}
                   data-highlighted={isHighlighted ? "true" : undefined}
-                  onClick={() => navigate(`/dftc/submissions/${r.datasetId}`)}
+                  onClick={() => navigate(`/dftc/submissions/${encodeURIComponent(r.datasetId)}`)}
                   className={`w-full rounded-2xl border transition-all duration-700 ease-out p-4 text-left shadow-[var(--shadow-xs)] cursor-pointer group ${
                     isHighlighted
                       ? "bg-emerald-50/90 border-[var(--hw-green-600)] ring-1 ring-[var(--hw-green-600)]"

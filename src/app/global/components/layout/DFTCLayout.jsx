@@ -14,8 +14,7 @@ import {
   Settings,
   Info,
   ClipboardList,
-  Loader2,
-  User
+  Loader2
 } from "lucide-react";
 import { Footer } from "../Footer";
 import { LastUpdatedButton } from "../ui/BackgroundProcessBadge";
@@ -24,7 +23,7 @@ import { UserAvatar } from "../profile/UserAvatar";
 
 
 import { useAuth } from "../../contexts/AuthContext";
-import { useBackgroundProcess } from "../../contexts/BackgroundProcessContext";
+import { useBackgroundProcess, INGESTION_QUERY_PREFIXES } from "../../contexts/BackgroundProcessContext";
 import { formatManilaTime, formatPersonName } from "../../utils/apiTransforms";
 import { prefetchDftcTrends, prefetchDftcWorkspace } from "../../hooks/dftcWorkspaceQueries";
 import { isPrivilegedDftcPosition } from "../../../dftc/utils/positionAccess";
@@ -122,8 +121,13 @@ function DFTCLayoutInner() {
     if (isSyncing) return;
     setIsManualSyncing(true);
     try {
-      await queryClient.refetchQueries(undefined, { throwOnError: true });
-      await queryClient.invalidateQueries(undefined, { throwOnError: true });
+      // Scope to known data-backed prefixes instead of refetching every query.
+      for (const queryKey of INGESTION_QUERY_PREFIXES) {
+        await queryClient.refetchQueries({ queryKey }, { throwOnError: true });
+      }
+      for (const queryKey of INGESTION_QUERY_PREFIXES) {
+        await queryClient.invalidateQueries({ queryKey }, { throwOnError: true });
+      }
       setLastSyncedTime(
         formatManilaTime()
       );

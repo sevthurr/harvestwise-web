@@ -608,11 +608,7 @@ function DFTCUpload() {
               setStep("stored");
               setCurrentStep(4);
               queryClient.invalidateQueries({ queryKey: ["dftc", "submissions"] });
-              queryClient.invalidateQueries({ queryKey: ["dftc-submissions"] });
-              queryClient.invalidateQueries({ queryKey: ["submissions"] });
               queryClient.invalidateQueries({ queryKey: ["dftc", "home"] });
-              queryClient.invalidateQueries({ queryKey: ["dftc-home"] });
-              queryClient.invalidateQueries({ queryKey: ["dftc", "requirements"] });
               queryClient.invalidateQueries({ queryKey: ["dftc-report-preview"] });
             } else if (statusRes?.status === "failed") {
               isFinished = true;

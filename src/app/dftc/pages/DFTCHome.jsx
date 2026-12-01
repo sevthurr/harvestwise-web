@@ -174,7 +174,7 @@ function DFTCHome() {
 
   const handleSelectFile = (file) => {
     if (file.isFileUpload) {
-      navigate(`/dftc/submissions/${file.submissionId || file.id}`);
+      navigate(`/dftc/submissions/${encodeURIComponent(file.submissionId || file.id)}`);
       return;
     }
 
@@ -188,8 +188,6 @@ function DFTCHome() {
       reportId: file.id,
       submissionId: file.submissionId,
       isArrival: file.isArrival,
-      analyticsRecords: file.analyticsRecords,
-      otherRecords: file.otherRecords,
       dataName: file.dataName || file.name,
       dataType: file.dataType,
       market: file.market,
@@ -219,14 +217,6 @@ function DFTCHome() {
 
   const priceRecordsTodayVal = Math.max(kpis.price_records_today || 0, priceSubmissionsCount || 0);
   const arrivalRecordsTodayVal = Math.max(kpis.arrival_records_today || 0, arrivalSubmissionsCount || 0);
-
-  const latestPriceSub =
-    priceSubmissionsToday[0] ||
-    submissions.find((s) => s.data_type === "price" || s.data_type === "daily_price");
-
-  const latestArrivalSub =
-    arrivalSubmissionsToday[0] ||
-    submissions.find((s) => s.data_type === "arrival_volume");
 
   if (previewFile) {
     const PreviewComponent = previewFile.isArrival ? DFTCArrivalPreview : DFTCFilePreview;

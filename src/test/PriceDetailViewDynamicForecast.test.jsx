@@ -231,4 +231,34 @@ describe("PriceDetailView dynamic Stage 3 forecast dependency", () => {
     expect(screen.getByText(/Last 21 days average/i)).toBeInTheDocument();
     expect(screen.getAllByText("₱100.00").length).toBeGreaterThanOrEqual(2);
   });
+
+  it("translates forecast midpoint explanation in Cebuano and Tagalog", async () => {
+    const { t } = await import("../app/global/i18n/index.js");
+    const cebText = t(
+      "farmer.factors.price.forecast_midpoint_above_explanation",
+      { classification: "Halos Pareho" },
+      "ceb"
+    );
+    expect(cebText).toBe(
+      "Ang gitagnang midpoint kay mas taas sa baseline nga presyo, busa ang Price Outlook giklasipika isip Halos Pareho."
+    );
+
+    const tlText = t(
+      "farmer.factors.price.forecast_midpoint_above_explanation",
+      { classification: "Halos Pareho" },
+      "tl"
+    );
+    expect(tlText).toBe(
+      "Ang tinatayang midpoint ay mas mataas sa baseline na presyo, kaya ang Price Outlook ay ikinategorya bilang Halos Pareho."
+    );
+
+    const enText = t(
+      "farmer.factors.price.forecast_midpoint_above_explanation",
+      { classification: "Neutral" },
+      "en"
+    );
+    expect(enText).toBe(
+      "The forecast midpoint is above the baseline price, so the Price Outlook is classified as Neutral."
+    );
+  });
 });
