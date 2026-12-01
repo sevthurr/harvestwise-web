@@ -395,7 +395,7 @@ const Step4ReviewBreakEven = ({
                       >
                         {MARKET_PRICE_BASIS_OPTIONS.map((opt) => (
                           <option key={opt.id} value={opt.id}>
-                            {opt.label}
+                            {opt.label.replace(/\bDFTC\b/g, "Dvo Food Trm Cmplx")}
                           </option>
                         ))}
                       </select>
