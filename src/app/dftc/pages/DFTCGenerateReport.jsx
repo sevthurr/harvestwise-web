@@ -603,7 +603,6 @@ export default function DFTCGenerateReport() {
         };
         setCompletedSummary(recorded);
         queryClient.invalidateQueries({ queryKey: ["dftc", "submissions"] });
-        queryClient.invalidateQueries({ queryKey: ["dftc-submissions"] });
         queryClient.invalidateQueries({ queryKey: ["notifications", "staff"] });
         queryClient.invalidateQueries({ queryKey: ["notifications", "unread-count"] });
       }

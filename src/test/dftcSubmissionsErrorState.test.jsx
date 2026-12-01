@@ -81,7 +81,7 @@ describe('DFTCSubmissions error and pagination safety', () => {
 
     apiModule.apiGet.mockRejectedValue(new Error('resync failed'));
     await act(async () => {
-      await queryClient.refetchQueries({ queryKey: ['dftc-submissions'] });
+      await queryClient.refetchQueries({ queryKey: ["dftc", "submissions"] });
     });
 
     await screen.findByRole('alert');
@@ -113,7 +113,7 @@ describe('DFTCSubmissions error and pagination safety', () => {
 
     apiModule.apiGet.mockResolvedValue({ items: makeSubmissions(5), total: 5 });
     await act(async () => {
-      await queryClient.refetchQueries({ queryKey: ['dftc-submissions'] });
+      await queryClient.refetchQueries({ queryKey: ["dftc", "submissions"] });
     });
 
     expect(await screen.findByText(/^Showing 1–5 of 5 datasets$/)).toBeInTheDocument();

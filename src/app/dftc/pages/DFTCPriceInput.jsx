@@ -1494,6 +1494,25 @@ function DFTCPriceInput() {
           updatedBy: detail?.updated_by_user_id ?? previous.updatedBy,
         });
       }
+      // Apply the server's winning value so the cell shows the correct price
+      // rather than keeping the user's losing local value.
+      if (detail?.prevail_price != null) {
+        setTabFields((prev) => {
+          const tab = prev[tabId];
+          if (!tab) return prev;
+          const existing = tab[vid];
+          const next = {
+            ...prev,
+            [tabId]: {
+              ...tab,
+              [vid]: priceField(detail.prevail_price, existing?.uom ?? "kg", {
+                samples: existing?.samples,
+              }),
+            },
+          };
+          return next;
+        });
+      }
     };
     const res = await parseResponse(await apiPut("/dftc/price-draft/cells", {
       reporting_date: live.selectedDate,
@@ -1626,7 +1645,7 @@ function DFTCPriceInput() {
         name: data.encoded_by,
         role: data.encoded_by_role,
       });
-      if (data.encoded_by) {
+      if (data.encoded_by && !encodedBy) {
         setEncodedBy(data.encoded_by);
         if (data.encoded_by_role) setEncodedByRole(data.encoded_by_role);
       }
@@ -1932,7 +1951,7 @@ function DFTCPriceInput() {
               name: draftData.encoded_by,
               role: draftData.encoded_by_role,
             });
-            if (draftData.encoded_by) {
+            if (draftData.encoded_by && !encodedBy) {
               setEncodedBy(draftData.encoded_by);
               if (draftData.encoded_by_role) setEncodedByRole(draftData.encoded_by_role);
             }
@@ -2800,10 +2819,8 @@ function DFTCPriceInput() {
       ));
       queryClient.invalidateQueries({ queryKey: ["dftc", "shared-drafts", selectedDate] });
       queryClient.invalidateQueries({ queryKey: ["dftc", "submissions"] });
-      queryClient.invalidateQueries({ queryKey: ["dftc-submissions"] });
       queryClient.invalidateQueries({ queryKey: ["dftc-report-preview"] });
       queryClient.invalidateQueries({ queryKey: ["dftc", "home"] });
-      queryClient.invalidateQueries({ queryKey: ["dftc", "requirements"] });
       queryClient.invalidateQueries({ queryKey: ["prices"] });
 
       navTimer.current = setTimeout(() => {

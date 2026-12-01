@@ -34,6 +34,10 @@ vi.mock('react-router', () => ({
   useNavigate: () => vi.fn(),
 }));
 
+vi.mock('../app/global/contexts/AuthContext', () => ({
+  useAuth: () => ({ user: { first_name: 'Test', position: 'Section Head' } }),
+}));
+
 async function uploadWorkbook() {
   render(
     <QueryClientProvider client={new QueryClient()}>
@@ -109,7 +113,8 @@ describe('DFTCUpload — arrival preview matches the admin preview', () => {
       expect(ingestionApi.validateFile).toHaveBeenCalledWith(
         expect.anything(),
         'arrival',
-        expect.any(Boolean)
+        expect.any(Boolean),
+        expect.anything()
       );
     });
   });

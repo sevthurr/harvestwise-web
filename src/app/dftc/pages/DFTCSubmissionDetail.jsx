@@ -271,15 +271,15 @@ function DFTCSubmissionDetail() {
   const { user } = useAuth();
   const currentUserName = user?.name || (user?.first_name ? `${user.first_name} ${user.last_name || ""}`.trim() : "DFTC Personnel");
 
-  const { data: apiSubmission, isLoading } = useQuery({
-    queryKey: ["dftc-submission", submissionId],
+  // Shared with DFTCArrivalPreview's `["dftc", "submission", id]` entry: same
+  // endpoint, one cache entry, one request. The queryFn must throw so a failed
+  // load is an error state, not a false "not found" (see
+  // .opencode/brain/pitfalls/refetchqueries-swallow-errors-unless-throwonerror.md).
+  const { data: apiSubmission, isLoading, isError, error, refetch } = useQuery({
+    queryKey: ["dftc", "submission", submissionId],
     queryFn: async () => {
-      try {
-        const res = await apiGet(`/dftc/submissions/${submissionId}`);
-        return parseResponse(res);
-      } catch {
-        return null;
-      }
+      const res = await apiGet(`/dftc/submissions/${submissionId}`);
+      return parseResponse(res);
     },
     enabled: !!submissionId,
     staleTime: DFTC_DAILY_CACHE_TIME
@@ -433,19 +433,36 @@ function DFTCSubmissionDetail() {
           <ChevronLeft className="w-4 h-4" />
           Back to Submission Logs
         </button>
-        <div className="bg-white rounded-2xl border border-[var(--hw-neutral-200)] p-12 text-center space-y-3">
-          <AlertCircle className="w-8 h-8 text-[var(--hw-neutral-400)] mx-auto" />
-          <p className="text-[15px] font-semibold text-[var(--hw-neutral-900)]">Dataset Not Found</p>
-          <p className="text-[13px] text-[var(--hw-neutral-500)] max-w-sm mx-auto">
-            The requested dataset ID could not be located in the database records.
-          </p>
-          <button
-            onClick={() => navigate("/dftc/submissions")}
-            className="mt-2 px-4 py-2 bg-[var(--hw-green-700)] text-white text-[13px] font-medium rounded-xl hover:bg-[var(--hw-green-800)] transition-colors cursor-pointer"
-          >
-            Return to Submissions
-          </button>
-        </div>
+        {isError && error?.status !== 404 ? (
+          <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-8 text-center space-y-3">
+            <AlertCircle className="w-8 h-8 text-red-500 mx-auto" />
+            <p className="text-[15px] font-semibold text-red-800">Could Not Load Dataset</p>
+            <p className="text-[13px] text-red-700 max-w-sm mx-auto">
+              This submission could not be retrieved. Please try again.
+            </p>
+            <button
+              type="button"
+              onClick={() => refetch()}
+              className="mt-2 px-4 py-2 bg-[var(--hw-green-700)] text-white text-[13px] font-medium rounded-xl hover:bg-[var(--hw-green-800)] transition-colors cursor-pointer"
+            >
+              Retry
+            </button>
+          </div>
+        ) : (
+          <div className="bg-white rounded-2xl border border-[var(--hw-neutral-200)] p-12 text-center space-y-3">
+            <AlertCircle className="w-8 h-8 text-[var(--hw-neutral-400)] mx-auto" />
+            <p className="text-[15px] font-semibold text-[var(--hw-neutral-900)]">Dataset Not Found</p>
+            <p className="text-[13px] text-[var(--hw-neutral-500)] max-w-sm mx-auto">
+              The requested dataset ID could not be located in the database records.
+            </p>
+            <button
+              onClick={() => navigate("/dftc/submissions")}
+              className="mt-2 px-4 py-2 bg-[var(--hw-green-700)] text-white text-[13px] font-medium rounded-xl hover:bg-[var(--hw-green-800)] transition-colors cursor-pointer"
+            >
+              Return to Submissions
+            </button>
+          </div>
+        )}
       </div>
     );
   }

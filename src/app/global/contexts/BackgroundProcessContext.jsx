@@ -11,15 +11,13 @@ const VERIFY_TIMEOUT = 15000;
 // Ingestion changes data-backed views, not authentication, settings, or every
 // mounted query in the application. Keeping this list explicit prevents one
 // completed upload from refetching unrelated pages and exhausting the API.
-const INGESTION_QUERY_PREFIXES = [
+export const INGESTION_QUERY_PREFIXES = [
   ["adminDashboard"],
   ["adminDataSources"],
   ["adminApiSyncSources"],
   ["adminHistory"],
   ["adminDataSourceRecords"],
   ["dftc"],
-  ["dftc-submissions"],
-  ["dftc-home"],
   ["staff-notifications"],
   ["dftc-report-preview"],
   ["prices"],
