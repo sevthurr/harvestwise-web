@@ -52,7 +52,8 @@ import {
   ChevronDown,
   RotateCcw,
   FileText,
-  Eye
+  Eye,
+  X
 } from "lucide-react";
 import { PageHeader } from "../shared/PageHeader";
 import { createAuditLogsPdf } from "../../utils/auditLogsPdf";
@@ -245,6 +246,9 @@ export default function AuditLogsView({
   const [page, setPage]             = useState(1);
   const [showExportMenu, setShowExportMenu] = useState(false);
   const [exporting, setExporting]   = useState(null); // null | "preview" | "download"
+  // In-app PDF preview: { url, filename }. The blob URL is revoked when the
+  // preview closes so repeated exports do not leak object URLs.
+  const [pdfPreview, setPdfPreview] = useState(null);
 
   // Avoid one API request per keystroke while searching audit actions.
   useEffect(() => {
@@ -359,7 +363,30 @@ export default function AuditLogsView({
     return user?.id ? `${label} (${user.id})` : label;
   };
 
-  // Build a pixel-perfect PDF and either open it for preview or download it.
+  // Revoke the preview blob URL on close/unmount, and close on Escape.
+  useEffect(() => {
+    if (!pdfPreview) return undefined;
+    const onKey = (e) => {
+      if (e.key === "Escape") setPdfPreview(null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      URL.revokeObjectURL(pdfPreview.url);
+    };
+  }, [pdfPreview]);
+
+  const downloadPreview = () => {
+    if (!pdfPreview) return;
+    const a = document.createElement("a");
+    a.href = pdfPreview.url;
+    a.download = pdfPreview.filename;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+  };
+
+  // Build a pixel-perfect PDF and either preview it in-app or download it.
   const generatePdf = async (mode) => {
     if (exporting) return;
     setExporting(mode);
@@ -386,10 +413,10 @@ export default function AuditLogsView({
       const filename = `${exportFileName}-${slug}.pdf`;
 
       if (mode === "preview") {
-        const blob = doc.output("blob");
-        const url = URL.createObjectURL(blob);
-        const win = window.open(url, "_blank");
-        if (!win) doc.save(filename); // pop-up blocked — fall back to download
+        // Render in-app: a blob URL passed to window.open() is handed to the
+        // download manager by several browsers/PWAs instead of a PDF viewer.
+        const url = URL.createObjectURL(doc.output("blob"));
+        setPdfPreview({ url, filename });
       } else {
         doc.save(filename);
       }
@@ -801,6 +828,47 @@ export default function AuditLogsView({
             >
               {t("common.audit.next")}
             </button>
+          </div>
+        </div>
+      )}
+
+      {/* ── In-app PDF preview ── */}
+      {pdfPreview && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-2 sm:p-6"
+          role="dialog"
+          aria-modal="true"
+          aria-label={t("common.audit.preview_pdf")}
+        >
+          <div className="flex h-full w-full max-w-6xl flex-col overflow-hidden rounded-xl bg-white shadow-xl">
+            <div className="flex items-center justify-between gap-3 border-b border-[var(--hw-neutral-200)] px-3 py-2 sm:px-4">
+              <p className="truncate text-[13px] font-semibold text-[var(--hw-neutral-800)]">
+                {pdfPreview.filename}
+              </p>
+              <div className="flex shrink-0 items-center gap-2">
+                <button
+                  type="button"
+                  onClick={downloadPreview}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--hw-neutral-200)] bg-white px-2.5 py-1.5 text-[12px] font-medium text-[var(--hw-neutral-700)] hover:bg-[var(--hw-neutral-50)] cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  {t("common.audit.download")}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPdfPreview(null)}
+                  aria-label={t("common.close")}
+                  className="inline-flex items-center justify-center rounded-lg p-1.5 text-[var(--hw-neutral-500)] hover:bg-[var(--hw-neutral-100)] hover:text-[var(--hw-neutral-800)] cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+            <iframe
+              title={t("common.audit.preview_pdf")}
+              src={pdfPreview.url}
+              className="h-full w-full flex-1 bg-[var(--hw-neutral-100)]"
+            />
           </div>
         </div>
       )}

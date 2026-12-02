@@ -11,6 +11,8 @@ export async function uploadFile(file, dataType, overwrite = false) {
     await apiFetch("/admin/ingestion/upload", {
       method: "POST",
       body: form,
+      // The upload endpoint parses the workbook and fans out notifications before returning, so it needs the same headroom as validation rather than the 15s default.
+      timeoutMs: 120000,
     })
   );
 }
@@ -44,7 +46,9 @@ export async function getHistoryDetail(importId) {
 }
 
 export async function getHistoryStatus(importId) {
-  return parseResponse(await apiGet(`/admin/ingestion/status/${importId}`));
+  // Status polls happen every 15 s. Give each one 30 s so it can never race
+  // against its own timeout and log a spurious TimeoutError in the console.
+  return parseResponse(await apiGet(`/admin/ingestion/status/${importId}`, { timeoutMs: 30000 }));
 }
 
 export async function getHistoryRecords(importId, params = {}) {
