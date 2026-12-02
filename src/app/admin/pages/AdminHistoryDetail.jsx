@@ -28,6 +28,9 @@ function detailErrorMessage(status, message) {
 
 function mapDetail(rec) {
   const isApiSync = !rec.original_file_name;
+  const initiatedBy = isApiSync
+    ? "API Scheduler"
+    : rec.uploaded_by_name || rec.uploaded_by_user_id || "Admin";
   const source = isApiSync ? "OpenStat API Sync" : rec.original_file_name || `Import ${rec.submission_id || rec.id}`;
   const message = rec.error_message ? detailErrorMessage(rec.status, rec.error_message) : null;
   const result = message
@@ -42,7 +45,7 @@ function mapDetail(rec) {
     sourceModule: source,
     activity: isApiSync ? "OpenStat API Sync" : "File Upload",
     result,
-    initiatedBy: rec.uploaded_by_name || rec.uploaded_by_user_id || "System",
+    initiatedBy,
     details: message ? { "Error message": message, "File format": rec.file_format || "—" } : (rec.file_format ? { "File format": rec.file_format } : {}),
     relatedArea: sourceNameFor(rec)
   };

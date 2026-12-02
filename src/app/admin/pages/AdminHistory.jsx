@@ -28,6 +28,9 @@ function historyErrorMessage(status, message) {
 function mapHistory(rec) {
   const isApiSync = !rec.original_file_name;
   const sourceModule = isApiSync ? "OpenStat API Sync" : rec.original_file_name || `Import ${rec.submission_id || rec.id}`;
+  const initiatedBy = isApiSync
+    ? "API Scheduler"
+    : rec.uploaded_by_name || rec.uploaded_by_user_id || "Admin";
   const result = rec.error_message
     ? historyErrorMessage(rec.status, rec.error_message)
     : rec.records_imported != null
@@ -42,7 +45,7 @@ function mapHistory(rec) {
     rawDate: rec.started_at,
     activity,
     sourceModule,
-    submittedBy: rec.uploaded_by_name || rec.uploaded_by_user_id || "Admin",
+    submittedBy: initiatedBy,
     recordsCount: rec.records_imported != null ? String(rec.records_imported) : "—",
     result,
     // Only fields ImportHistoryResponse actually returns. The previous shape
@@ -51,7 +54,7 @@ function mapHistory(rec) {
     details: {
       "Submission ID": rec.submission_id || "—",
       "File format": rec.file_format || "—",
-      "Uploaded by": rec.uploaded_by_name || rec.uploaded_by_user_id || "—",
+      "Uploaded by": initiatedBy,
     }
   };
 }

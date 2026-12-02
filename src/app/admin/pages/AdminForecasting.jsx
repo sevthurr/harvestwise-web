@@ -770,7 +770,7 @@ function AdminForecasting() {
               value={market}
               options={markets}
               onChange={setMarket}
-              getOptionLabel={(opt) => (opt === "DFTC" || opt === "DFTC Taboan" || String(opt).toLowerCase().includes("dftc") ? "Dvo Food Trm Cmplx" : opt)}
+              getOptionLabel={(opt) => (opt === "DFTC" || opt === "DFTC Taboan" || String(opt).toLowerCase().includes("dftc") ? "Davao Food Terminal Complex (DFTC)" : opt)}
             />
           </div>
           <div>
