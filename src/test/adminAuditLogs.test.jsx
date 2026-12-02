@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, fireEvent } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import AdminAuditLogs from '../app/admin/pages/AdminAuditLogs';
@@ -39,6 +39,7 @@ vi.mock('../app/global/api', () => ({
     page_size: 20,
   }),
   parseResponse: vi.fn((data) => data),
+  apiPost: vi.fn().mockResolvedValue({ data: {} }),
 }));
 
 describe('AdminAuditLogs', () => {
@@ -113,5 +114,46 @@ describe('AdminAuditLogs', () => {
     expect(values).toEqual([
       '', 'auth', 'import', 'config', 'dftc', 'farmer', 'user', 'position',
     ]);
+  });
+
+  it('opens the PDF in an in-app preview instead of triggering a download', async () => {
+    // jsdom has no object-URL implementation; the component creates one for the
+    // preview and revokes it on close.
+    const createObjectURL = vi.fn(() => 'blob:preview-url');
+    const revokeObjectURL = vi.fn();
+    URL.createObjectURL = createObjectURL;
+    URL.revokeObjectURL = revokeObjectURL;
+    const openSpy = vi.spyOn(window, 'open').mockImplementation(() => null);
+
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter>
+          <AdminAuditLogs />
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    await screen.findAllByText('LOG-0012');
+
+    // Open the export menu and choose Preview.
+    fireEvent.click(screen.getByRole('button', { name: /Export PDF/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^Preview$/i }));
+
+    const dialog = await screen.findByRole('dialog', { name: 'PDF Preview' });
+    expect(dialog).toBeTruthy();
+    expect(openSpy).not.toHaveBeenCalled();
+
+    const frame = dialog.querySelector('iframe');
+    expect(frame).not.toBeNull();
+    expect(frame.getAttribute('src')).toBe('blob:preview-url');
+
+    // Closing the preview frees the blob URL.
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(revokeObjectURL).toHaveBeenCalledWith('blob:preview-url');
   });
 });

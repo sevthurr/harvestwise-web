@@ -347,7 +347,7 @@ function AdminUserDetails() {
         <Card>
           <SectionLabel>DFTC Information</SectionLabel>
           <div className="divide-y divide-[var(--hw-neutral-100)]">
-            {infoRow("Organization", "Davao Food Terminal Complex")}
+            {infoRow("Organization", "Davao Food Terminal Complex (DFTC)")}
             {infoRow("Position", user.position || "—")}
           </div>
         </Card>

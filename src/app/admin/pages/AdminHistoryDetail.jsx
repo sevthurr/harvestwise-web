@@ -19,11 +19,22 @@ function sourceNameFor(rec) {
   return rec.file_format || "—";
 }
 
+function detailErrorMessage(status, message) {
+  // Only a genuine generation failure is a failure. The upload path also
+  // records "Forecast skipped; ..." reasons here when the gate was not ready.
+  if (status === "completed_with_forecast_error") return "Price forecasting failed.";
+  return message;
+}
+
 function mapDetail(rec) {
   const isApiSync = !rec.original_file_name;
+  const initiatedBy = isApiSync
+    ? "API Scheduler"
+    : rec.uploaded_by_name || rec.uploaded_by_user_id || "Admin";
   const source = isApiSync ? "OpenStat API Sync" : rec.original_file_name || `Import ${rec.submission_id || rec.id}`;
-  const result = rec.error_message
-    ? (/forecast/i.test(rec.error_message) ? "Price forecasting failed." : rec.error_message)
+  const message = rec.error_message ? detailErrorMessage(rec.status, rec.error_message) : null;
+  const result = message
+    ? message
     : rec.records_imported != null
       ? `${rec.records_imported.toLocaleString()} records imported`
       : "No result summary available.";
@@ -34,8 +45,8 @@ function mapDetail(rec) {
     sourceModule: source,
     activity: isApiSync ? "OpenStat API Sync" : "File Upload",
     result,
-    initiatedBy: rec.uploaded_by_name || rec.uploaded_by_user_id || "System",
-    details: rec.error_message ? { "Error message": /forecast/i.test(rec.error_message) ? "Price forecasting failed." : rec.error_message, "File format": rec.file_format || "—" } : (rec.file_format ? { "File format": rec.file_format } : {}),
+    initiatedBy,
+    details: message ? { "Error message": message, "File format": rec.file_format || "—" } : (rec.file_format ? { "File format": rec.file_format } : {}),
     relatedArea: sourceNameFor(rec)
   };
 }
