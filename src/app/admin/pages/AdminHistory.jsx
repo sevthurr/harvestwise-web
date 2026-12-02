@@ -16,15 +16,20 @@ function formatHistoryDT(v) {
   return formatDateTime(v) || String(v);
 }
 
-function historyErrorMessage(message) {
-  return /forecast/i.test(message || "") ? "Price forecasting failed." : message;
+function historyErrorMessage(status, message) {
+  if (status === "completed_with_forecast_error") return "Price forecasting failed.";
+  // The upload path records a skipped forecast (gate not ready, probe failed,
+  // or the price date had not advanced) in error_message even though nothing
+  // failed. Only the status above is a real failure.
+  if (/forecast/i.test(message || "")) return "Price forecasting skipped.";
+  return message;
 }
 
 function mapHistory(rec) {
   const isApiSync = !rec.original_file_name;
   const sourceModule = isApiSync ? "OpenStat API Sync" : rec.original_file_name || `Import ${rec.submission_id || rec.id}`;
   const result = rec.error_message
-    ? historyErrorMessage(rec.error_message)
+    ? historyErrorMessage(rec.status, rec.error_message)
     : rec.records_imported != null
     ? `${rec.records_imported} records processed`
     : "Processed";
