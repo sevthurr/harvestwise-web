@@ -31,6 +31,20 @@ import { FULL_MONTH_NAMES, SHORT_MONTH_NAMES, getLocalDateString } from "./dftcS
 
 const CATEGORY_NAMES = PAGE_CATEGORY_GROUPS.flat();
 
+const REPORT_MARKETS = [
+  { value: "Bangkerohan Public Market", label: "Bangkerohan Public Market" },
+  { value: "DFTC Taboan", label: "Dvo Food Trm Cmplx" },
+];
+
+export function getReportMarketOptions(dataType) {
+  return dataType === "arrival_volume" ? REPORT_MARKETS.slice(1) : REPORT_MARKETS;
+}
+
+export function buildArrivalVolumeFilename({ period, periodSlug }) {
+  const periodLabel = period === "weekly" ? "Weekly" : "Monthly";
+  return `DFTC-Taboan-${periodLabel}-Volume-${periodSlug}.xlsx`;
+}
+
 const STEP_CONFIG = [
   { active: "Select Report", done: "Selected" },
   { active: "File Preview", done: "Previewed" },
@@ -74,6 +88,7 @@ export default function DFTCGenerateReport() {
   });
   const [period, setPeriod] = useState(() => prefill?.reportPeriod || "weekly");
   const [market, setMarket] = useState(() => {
+    if (prefill?.isArrival) return "DFTC Taboan";
     if (prefill?.market) {
       return String(prefill.market).toLowerCase().includes("dftc")
         ? "DFTC Taboan"
@@ -120,10 +135,13 @@ export default function DFTCGenerateReport() {
 
   // If user switches market to DFTC Taboan while Landing is selected, switch to Retail
   useEffect(() => {
+    if (dataType === "arrival_volume" && market !== "DFTC Taboan") {
+      setMarket("DFTC Taboan");
+    }
     if (market === "DFTC Taboan" && priceType === "Landing") {
       setPriceType("Retail");
     }
-  }, [market, priceType]);
+  }, [dataType, market, priceType]);
 
   // Compute query date, dayColumns, periodLabel, sheetName
   const periodInfo = useMemo(() => {
@@ -488,7 +506,7 @@ export default function DFTCGenerateReport() {
 
   const excelFileName =
     dataType === "arrival_volume"
-      ? `DFTC-VOLUME-${marketSlug}-${freqLabel}-${periodSlug}.xlsx`
+      ? buildArrivalVolumeFilename({ period, periodSlug })
       : `(CAgrO-Davao)-${marketSlug}-${freqLabel}-${priceType}-Prices-${periodSlug}.xlsx`;
 
   const combinationLabel =
@@ -752,7 +770,11 @@ export default function DFTCGenerateReport() {
                 id="report-data-type-select"
                 value={dataType}
                 onChange={(e) => {
-                  setDataType(e.target.value);
+                  const nextDataType = e.target.value;
+                  setDataType(nextDataType);
+                  if (nextDataType === "arrival_volume") {
+                    setMarket("DFTC Taboan");
+                  }
                   setCompletedSummary(null);
                   setErrorMessage("");
                 }}
@@ -785,8 +807,11 @@ export default function DFTCGenerateReport() {
                 }}
                 className={`${inputCls} font-medium cursor-pointer`}
               >
-                <option value="Bangkerohan Public Market">Bangkerohan Public Market</option>
-                <option value="DFTC Taboan">Dvo Food Trm Cmplx</option>
+                {getReportMarketOptions(dataType).map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {option.label}
+                  </option>
+                ))}
               </select>
             </div>
 

@@ -619,7 +619,12 @@ function AdminImport() {
         }
       }
     } catch (err) {
-      setUploadError(err.message || "Upload failed.");
+      const isTimeout = err?.name === "TimeoutError";
+      setUploadError(
+        isTimeout
+          ? "The request timed out on this device after 2 minutes. The server may still be importing the file, so check Import History before uploading again."
+          : err.message || "Upload failed."
+      );
       setStep("validated");
       setCurrentStep(1);
     } finally {

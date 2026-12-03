@@ -102,6 +102,7 @@ export const en = {
       export_pdf: "Export PDF",
       preparing_pdf: "Preparing PDF…",
       preview: "Preview",
+      preview_pdf: "PDF Preview",
       download: "Download",
       col_log_id: "Log ID",
       col_timestamp: "Timestamp",

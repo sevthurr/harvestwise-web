@@ -102,6 +102,7 @@ export const ceb = {
       export_pdf: "Export PDF",
       preparing_pdf: "Nag-andam sa PDF…",
       preview: "Tan-awa",
+      preview_pdf: "Preview sa PDF",
       download: "Download",
       col_log_id: "Log ID",
       col_timestamp: "Petsa ug Oras",

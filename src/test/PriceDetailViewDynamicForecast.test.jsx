@@ -261,4 +261,13 @@ describe("PriceDetailView dynamic Stage 3 forecast dependency", () => {
       "The forecast midpoint is above the baseline price, so the Price Outlook is classified as Neutral."
     );
   });
+
+  it("spells out DFTC as 'Dvo Food Trm Cmplx' in the farmer market dropdown only", async () => {
+    renderPriceDetailView();
+
+    await screen.findAllByText(/Current Market Price/i);
+    const dftcOption = screen.getByRole("option", { name: "Dvo Food Trm Cmplx" });
+    expect(dftcOption).toBeInTheDocument();
+    expect(dftcOption.value).toBe("DFTC");
+  });
 });

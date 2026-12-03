@@ -197,8 +197,8 @@ describe("Price Type and Market Display in Crop Assessment & Results", () => {
     expect(select).toBeInTheDocument();
     expect(screen.getByRole("option", { name: "Bankerohan Retail" })).toBeInTheDocument();
     expect(screen.getByRole("option", { name: "Bankerohan Wholesale" })).toBeInTheDocument();
-    expect(screen.getByRole("option", { name: "DFTC Retail" })).toBeInTheDocument();
-    expect(screen.getByRole("option", { name: "DFTC Wholesale" })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "Dvo Food Trm Cmplx Retail" })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "Dvo Food Trm Cmplx Wholesale" })).toBeInTheDocument();
 
     fireEvent.change(select, { target: { value: "dftc_wholesale" } });
     expect(handleChange).toHaveBeenCalledWith(

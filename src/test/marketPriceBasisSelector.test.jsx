@@ -175,12 +175,14 @@ describe("Step 4 Market Price Basis Selection", () => {
     // Rerender with DFTC Retail
     renderStep4({ ...data, marketPriceBasis: "dftc_retail" }, onChange);
     expect(screen.getByText("₱135.00/kg")).toBeInTheDocument();
-    expect(screen.getAllByText("DFTC Retail").length).toBeGreaterThanOrEqual(2);
+    expect(screen.getByText("DFTC Retail")).toBeInTheDocument();
+    expect(screen.getAllByRole("option", { name: "Dvo Food Trm Cmplx Retail" }).length).toBeGreaterThanOrEqual(1);
 
     // Rerender with DFTC Wholesale
     renderStep4({ ...data, marketPriceBasis: "dftc_wholesale" }, onChange);
     expect(screen.getByText("₱110.00/kg")).toBeInTheDocument();
-    expect(screen.getAllByText("DFTC Wholesale").length).toBeGreaterThanOrEqual(2);
+    expect(screen.getByText("DFTC Wholesale")).toBeInTheDocument();
+    expect(screen.getAllByRole("option", { name: "Dvo Food Trm Cmplx Wholesale" }).length).toBeGreaterThanOrEqual(1);
   });
 
   it("handles missing prices with fallback 'No current market price' and shows selected label", () => {
@@ -215,6 +217,7 @@ describe("Step 4 Market Price Basis Selection", () => {
     renderStep4(data, vi.fn(), pricesItems);
 
     expect(screen.getByText("No current market price")).toBeInTheDocument();
-    expect(screen.getAllByText("DFTC Wholesale").length).toBeGreaterThanOrEqual(2);
+    expect(screen.getByText("DFTC Wholesale")).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "Dvo Food Trm Cmplx Wholesale" })).toBeInTheDocument();
   });
 });

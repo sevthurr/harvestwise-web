@@ -42,6 +42,20 @@ const PRICE = {
   error_message: 'Duplicate header row detected at row 3.',
 };
 
+const API_SYNC = {
+  id: 'IMP-3',
+  uploaded_by_user_id: null,
+  uploaded_by_name: null,
+  original_file_name: null,
+  submission_id: null,
+  file_format: null,
+  started_at: '2026-12-02T01:45:00Z',
+  finished_at: '2026-12-02T01:45:04Z',
+  records_imported: 110,
+  status: 'completed',
+  error_message: null,
+};
+
 const searchBox = () => screen.getByPlaceholderText(/Search file name/i);
 const rowCount = (container) => container.querySelectorAll('tbody tr').length;
 
@@ -97,6 +111,12 @@ describe('AdminHistory search', () => {
     const { container } = await renderHistory([ARRIVAL, PRICE]);
     await search(container, 'kaye', 1);
     await search(container, 'rafael', 1);
+  });
+
+  it('labels OpenStat syncs as initiated by the API Scheduler', async () => {
+    await renderHistory([API_SYNC]);
+    expect(screen.getAllByText('API Scheduler').length).toBeGreaterThan(0);
+    expect(screen.queryByText('Admin')).not.toBeInTheDocument();
   });
 
   it('matches on the records-processed count', async () => {

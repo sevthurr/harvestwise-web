@@ -102,6 +102,7 @@ export const tl = {
       export_pdf: "Export PDF",
       preparing_pdf: "Inihahanda ang PDF…",
       preview: "Tingnan",
+      preview_pdf: "Preview ng PDF",
       download: "Download",
       col_log_id: "Log ID",
       col_timestamp: "Petsa at Oras",

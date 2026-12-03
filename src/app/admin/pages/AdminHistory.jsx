@@ -16,15 +16,23 @@ function formatHistoryDT(v) {
   return formatDateTime(v) || String(v);
 }
 
-function historyErrorMessage(message) {
-  return /forecast/i.test(message || "") ? "Price forecasting failed." : message;
+function historyErrorMessage(status, message) {
+  if (status === "completed_with_forecast_error") return "Price forecasting failed.";
+  // The upload path records a skipped forecast (gate not ready, probe failed,
+  // or the price date had not advanced) in error_message even though nothing
+  // failed. Only the status above is a real failure.
+  if (/forecast/i.test(message || "")) return "Price forecasting skipped.";
+  return message;
 }
 
 function mapHistory(rec) {
   const isApiSync = !rec.original_file_name;
   const sourceModule = isApiSync ? "OpenStat API Sync" : rec.original_file_name || `Import ${rec.submission_id || rec.id}`;
+  const initiatedBy = isApiSync
+    ? "API Scheduler"
+    : rec.uploaded_by_name || rec.uploaded_by_user_id || "Admin";
   const result = rec.error_message
-    ? historyErrorMessage(rec.error_message)
+    ? historyErrorMessage(rec.status, rec.error_message)
     : rec.records_imported != null
     ? `${rec.records_imported} records processed`
     : "Processed";
@@ -37,7 +45,7 @@ function mapHistory(rec) {
     rawDate: rec.started_at,
     activity,
     sourceModule,
-    submittedBy: rec.uploaded_by_name || rec.uploaded_by_user_id || "Admin",
+    submittedBy: initiatedBy,
     recordsCount: rec.records_imported != null ? String(rec.records_imported) : "—",
     result,
     // Only fields ImportHistoryResponse actually returns. The previous shape
@@ -46,7 +54,7 @@ function mapHistory(rec) {
     details: {
       "Submission ID": rec.submission_id || "—",
       "File format": rec.file_format || "—",
-      "Uploaded by": rec.uploaded_by_name || rec.uploaded_by_user_id || "—",
+      "Uploaded by": initiatedBy,
     }
   };
 }
