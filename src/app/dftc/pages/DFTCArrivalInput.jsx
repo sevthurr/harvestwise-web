@@ -2302,74 +2302,42 @@ export default function DFTCArrivalInput() {
             </button>
           </div>
         </div>
-        <p className="text-[12px] text-[var(--hw-neutral-600)] pl-7 sm:pl-8 leading-snug">
-          Record commodity arrival volumes dropped at DFTC ({effectivePeriodInfo.label})
-        </p>
-      </div>
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 pl-7 sm:pl-8">
+          <p className="text-[12px] text-[var(--hw-neutral-600)] leading-snug">
+            Record commodity arrival volumes dropped at Davao Food Terminal Complex (DFTC)
+          </p>
 
-      {/* Tab Navigation for Arrival Market + Editable Date Picker */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pt-1 mb-4">
-        {/* Arrival Market Tabs */}
-        <div className="flex-1 min-w-0 grid grid-cols-1 sm:flex rounded-lg border border-[var(--hw-neutral-200)] overflow-hidden bg-white shadow-[var(--shadow-xs)]">
-          {ARRIVAL_MARKET_TABS.map((tab) => {
-            const active = activeTabId === tab.id;
-            const count = getTabCount(tab.id);
-            return (
+          {/* Editable Date Picker (Acting Section Head: any past/today date; others: today only) */}
+          <div className="flex items-center gap-1.5 bg-white px-2.5 py-1.5 rounded-lg border border-[var(--hw-neutral-200)] shadow-[var(--shadow-xs)] self-start sm:self-auto shrink-0">
+            <Calendar className="w-4 h-4 text-[var(--hw-neutral-500)] shrink-0" />
+            <label htmlFor="arrival-date-picker" className="text-[12px] font-medium text-[var(--hw-neutral-700)] shrink-0">
+              Date:
+            </label>
+            <input
+              id="arrival-date-picker"
+              type="date"
+              min={canSave ? undefined : localToday()}
+              max={localToday()}
+              value={selectedDate}
+              disabled={!canSave}
+              onChange={(e) => handleDateChange(e.target.value)}
+              onBlur={(e) => {
+                if (e.target.value > localToday()) {
+                  handleDateChange(localToday());
+                }
+              }}
+              className={`w-[118px] sm:w-auto text-[12px] sm:text-[13px] font-medium text-[var(--hw-neutral-900)] bg-transparent border-0 focus:outline-none ${canSave ? "cursor-pointer" : "cursor-default"}`}
+            />
+            {canSave && selectedDate !== localToday() && (
               <button
-                key={tab.id}
                 type="button"
-                onClick={() => setActiveTabId(tab.id)}
-                className={`flex-1 min-w-0 py-2 sm:py-2.5 px-2 sm:px-4 text-[12px] sm:text-[13px] leading-tight font-medium transition-colors text-center cursor-pointer flex items-center justify-center gap-1.5 last:border-r-0 border-r border-[var(--hw-neutral-200)] ${
-                  active
-                    ? "bg-[var(--hw-green-700)] text-white font-semibold"
-                    : "text-[var(--hw-neutral-800)] hover:bg-[var(--hw-neutral-50)]"
-                }`}
+                onClick={() => handleDateChange(localToday())}
+                className="text-[11px] font-semibold text-[var(--hw-green-700)] hover:underline ml-1 cursor-pointer whitespace-nowrap"
               >
-                <span className="sm:truncate">{tab.label}</span>
-                {count > 0 && (
-                  <span
-                    className={`text-[10px] font-bold px-1.5 py-0.5 rounded-full leading-tight shrink-0 ${
-                      active ? "bg-white/25 text-white" : "bg-emerald-100 text-emerald-800"
-                    }`}
-                  >
-                    {count}
-                  </span>
-                )}
+                Today
               </button>
-            );
-          })}
-        </div>
-
-        {/* Editable Date Picker (Acting Section Head: any past/today date; others: today only) */}
-        <div className="flex items-center gap-1.5 bg-white px-2.5 py-1.5 rounded-lg border border-[var(--hw-neutral-200)] shadow-[var(--shadow-xs)] self-end lg:self-auto">
-          <Calendar className="w-4 h-4 text-[var(--hw-neutral-500)] shrink-0" />
-          <label htmlFor="arrival-date-picker" className="text-[12px] font-medium text-[var(--hw-neutral-700)] shrink-0">
-            Date:
-          </label>
-          <input
-            id="arrival-date-picker"
-            type="date"
-            min={canSave ? undefined : localToday()}
-            max={localToday()}
-            value={selectedDate}
-            disabled={!canSave}
-            onChange={(e) => handleDateChange(e.target.value)}
-            onBlur={(e) => {
-              if (e.target.value > localToday()) {
-                handleDateChange(localToday());
-              }
-            }}
-            className={`w-[118px] sm:w-auto text-[12px] sm:text-[13px] font-medium text-[var(--hw-neutral-900)] bg-transparent border-0 focus:outline-none ${canSave ? "cursor-pointer" : "cursor-default"}`}
-          />
-          {canSave && selectedDate !== localToday() && (
-            <button
-              type="button"
-              onClick={() => handleDateChange(localToday())}
-              className="text-[11px] font-semibold text-[var(--hw-green-700)] hover:underline ml-1 cursor-pointer whitespace-nowrap"
-            >
-              Today
-            </button>
-          )}
+            )}
+          </div>
         </div>
       </div>
 

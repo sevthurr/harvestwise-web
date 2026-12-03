@@ -129,7 +129,7 @@ const Layout = () => {
             alt="HarvestWise"
             width="933"
             height="137"
-            style={{ width: "190px", height: "28px", objectFit: "contain" }}
+            className="h-[18px] w-auto max-w-[118px] sm:h-7 sm:max-w-[190px] object-contain"
           />
         }
         onMenuClick={() => setSidebarCollapsed((v) => !v)}
@@ -141,7 +141,6 @@ const Layout = () => {
 
       <main
         className={`pt-16 pb-20 md:pb-6 transition-all duration-300 ${sidebarCollapsed ? "md:ml-16" : "md:ml-64"}`}
-        style={{ overflowX: "hidden" }}
       >
 
         <FarmerMain>

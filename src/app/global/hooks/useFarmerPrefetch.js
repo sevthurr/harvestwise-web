@@ -265,6 +265,10 @@ export function priceTrendKey(
   return ["prices", "trend", commodityId, priceTypeKey, period, recordsLimit];
 }
 
+export function allVarietyRecordsKey(familyKey, priceTypeKey, days = 28) {
+  return ["prices", "all-variety-records", String(familyKey || "").trim().toLowerCase(), priceTypeKey, days];
+}
+
 // Single round-trip: the /farmer/daily-snapshot bundle covers every top-level
 // dataset used by the farmer workspace. Write each section into its matching
 // cache key so the persister pushes it to IndexedDB on login and sync.
@@ -468,11 +472,42 @@ async function prefetchFarmerPageData(queryClient, bundle) {
     priceIds.filter((commodityId) => preferredMatcher.isPreferred({ id: commodityId }))
   );
   const cropPlanIdSet = new Set(cropPlanIds);
+  const supportedNameById = new Map(
+    priceItems
+      .map((item) => [
+        item.commodity_id || item.commodityId,
+        String(item.base_name || item.baseName || item.name || "").trim().toLowerCase(),
+      ])
+      .filter(([id, name]) => Boolean(id) && Boolean(name))
+  );
+  const prefetchedRecordFamilies = new Set();
   const buildCommodityRequests = (commodityId) => {
     const commodityRequests = [];
     if (preferredPriceIdSet.has(commodityId)) {
       const variety = supportedVarietyById.get(commodityId) || null;
+      const familyName = supportedNameById.get(commodityId) || String(commodityId).toLowerCase();
+      const shouldPrefetchAllVarietyRecords = !prefetchedRecordFamilies.has(familyName);
+      if (shouldPrefetchAllVarietyRecords) {
+        prefetchedRecordFamilies.add(familyName);
+      }
       FARMER_PRICE_TYPES.forEach((priceTypeKey) => {
+        if (shouldPrefetchAllVarietyRecords) {
+          commodityRequests.push(
+            safePrefetch(
+              allVarietyRecordsKey(familyName, priceTypeKey, 28),
+              async () => {
+                const raw = await parseResponse(await apiGet(
+                  `/prices/${encodeURIComponent(commodityId)}/records?price_type=${encodeURIComponent(priceTypeKey)}&days=28&include_all_varieties=true`
+                ));
+                const list = Array.isArray(raw) ? raw : (raw?.recent_records || raw?.recentRecords || []);
+                return {
+                  records: list.map(toCamelCase),
+                  fetchedAt: Date.now(),
+                };
+              }
+            ),
+          );
+        }
         FARMER_PRICE_HORIZONS.forEach((horizon) => {
           commodityRequests.push(
             safePrefetch(

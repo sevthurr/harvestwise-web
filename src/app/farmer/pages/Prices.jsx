@@ -273,6 +273,84 @@ export function getForecastDirection(trendDetail, fallbackForecast) {
 export const getDirectionFromData = getForecastDirection;
 
 
+const MARKET_KEYS = [
+  "bangkerohanRetail",
+  "bangkerohanWholesale",
+  "dftcRetail",
+  "dftcWholesale",
+];
+
+function countActualMarketPrices(variant) {
+  const prices = variant?.displayData || {};
+  const est = prices.estimatedFields || {};
+  return MARKET_KEYS.reduce((count, key) => {
+    const val = prices[key];
+    return val != null && !est[key] ? count + 1 : count;
+  }, 0);
+}
+
+function countAvailableMarketPrices(variant) {
+  const prices = variant?.displayData || {};
+  return MARKET_KEYS.reduce((count, key) => (prices[key] != null ? count + 1 : count), 0);
+}
+
+export function compareVariantsForDefault(a, b) {
+  // 1. Highest coverage of recent actual prices across the 4 market categories
+  const actualDiff = countActualMarketPrices(b) - countActualMarketPrices(a);
+  if (actualDiff !== 0) return actualDiff;
+
+  // 2. Most recent actual price records (updatedAt descending)
+  const dateA = String(a?.updatedAt || "");
+  const dateB = String(b?.updatedAt || "");
+  if (dateA !== dateB) return dateB.localeCompare(dateA);
+
+  // 3. Highest overall available price coverage (including estimates)
+  const totalDiff = countAvailableMarketPrices(b) - countAvailableMarketPrices(a);
+  if (totalDiff !== 0) return totalDiff;
+
+  // 4. Bangkerohan Retail availability
+  const bkrA = a?.displayData?.bangkerohanRetail != null ? 1 : 0;
+  const bkrB = b?.displayData?.bangkerohanRetail != null ? 1 : 0;
+  if (bkrA !== bkrB) return bkrB - bkrA;
+
+  // 5. Existing is_top10 flag
+  const topA = a?.isTop10 ? 1 : 0;
+  const topB = b?.isTop10 ? 1 : 0;
+  if (topA !== topB) return topB - topA;
+
+  // 6. Alphabetical variety name (named before unnamed), followed by commodity ID
+  const hasVarA = a?.variety ? 0 : 1;
+  const hasVarB = b?.variety ? 0 : 1;
+  if (hasVarA !== hasVarB) return hasVarA - hasVarB;
+
+  const varCmp = String(a?.variety || "").localeCompare(String(b?.variety || ""));
+  if (varCmp !== 0) return varCmp;
+
+  return String(a?.id || "").localeCompare(String(b?.id || ""));
+}
+
+export function selectDefaultVariant(variants = []) {
+  if (!variants.length) return null;
+  return [...variants].sort(compareVariantsForDefault)[0];
+}
+
+function resolveMovementMarketLabel(variant, trendDetail, t) {
+  const records = trendDetail?.recent_records || trendDetail?.recentRecords;
+  if (records && records.length > 0) {
+    const pt = trendDetail?.selected_price_type || trendDetail?.selectedPriceType;
+    if (pt === "dftc_retail") return "Dvo Food Trm Cmplx Retail";
+    if (pt === "bangkerohan_wholesale") return "Bangkerohan Wholesale";
+    if (pt === "dftc_wholesale") return "Dvo Food Trm Cmplx Wholesale";
+    return t("farmer.prices.trend_series_label", {}, "Bankerohan Retail");
+  }
+  const d = variant?.displayData || {};
+  if (d.bangkerohanRetail != null) return t("farmer.prices.trend_series_label", {}, "Bankerohan Retail");
+  if (d.dftcRetail != null) return "Dvo Food Trm Cmplx Retail";
+  if (d.bangkerohanWholesale != null) return "Bangkerohan Wholesale";
+  if (d.dftcWholesale != null) return "Dvo Food Trm Cmplx Wholesale";
+  return t("farmer.prices.trend_series_label", {}, "Bankerohan Retail");
+}
+
 const DEFAULT_FILTER = { direction: "All", sortBy: "name", category: "All" };
 
 const PricesFilterDrawer = ({ open, filter, onClose, onApply, categories }) => {
@@ -404,10 +482,12 @@ const PricesFilterDrawer = ({ open, filter, onClose, onApply, categories }) => {
   );
 };
 
-const CropPriceCard = ({ commodity, data, onViewDetails, isPreferred = false }) => {
+const CropPriceCard = ({ commodity, data, onViewDetails, onSelectVariant, isPreferred = false }) => {
   const { t } = useLanguage();
   const unit = commodity.unitOfMeasure || 'kg';
   const movement = data.movement ?? getHistoricalMovement(commodity, data.trendDetail);
+  const variants = commodity.variants || [];
+  const activeVariantId = commodity.activeVariantId ?? commodity.id;
 
   // Extract difference and previous price
   let diff = null;
@@ -423,12 +503,14 @@ const CropPriceCard = ({ commodity, data, onViewDetails, isPreferred = false }) 
     prevPrice = data.trendDetail?.previous_price ?? data.trendDetail?.previousPrice ?? commodity.previousPrice ?? null;
   }
 
+  const movementMarket = resolveMovementMarketLabel(commodity, data.trendDetail, t);
+
   const histAdv = buildHistoricalMovementAdvisory({
     movement,
     diff,
     prevPrice,
     unit,
-    market: t("farmer.prices.trend_series_label", {}, "Bankerohan Retail"),
+    market: movementMarket,
     t,
   });
 
@@ -446,25 +528,57 @@ const CropPriceCard = ({ commodity, data, onViewDetails, isPreferred = false }) 
     return `₱${clean}/${unit}`;
   };
 
+  const singleVarietyLabel = variants.length === 1 ? (variants[0]?.variety || null) : null;
+
   return (
     <div className="bg-white rounded-2xl border border-[var(--hw-neutral-200)] shadow-[var(--shadow-xs)] p-4 flex flex-col gap-3">
-      {/* Header: icon + name + historical movement indicator */}
-      <div className="flex items-center justify-between gap-3">
-        <div className="flex items-center gap-3 min-w-0">
+      {/* Header: icon + name/variety + historical movement indicator */}
+      <div className="flex items-start justify-between gap-3">
+        <div className="flex items-start gap-3 min-w-0 flex-1">
           <CommodityIllustration
-            commodityId={commodity.id}
+            commodityId={activeVariantId}
             baseName={commodity.baseName}
             commodityName={commodity.name}
-            className="w-10 h-10 flex-shrink-0"
+            className="w-10 h-10 flex-shrink-0 mt-0.5"
           />
-          <div className="flex items-center gap-1.5 min-w-0">
-            <p className="font-semibold text-[var(--hw-neutral-900)] text-base truncate">{commodity.name || '–'}</p>
-            {isPreferred && (
-              <PreferredStar className="w-4 h-4 text-amber-500" />
-            )}
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <p className="font-semibold text-[var(--hw-neutral-900)] text-base truncate">{commodity.name || '–'}</p>
+              {isPreferred && (
+                <PreferredStar className="w-4 h-4 text-amber-500 flex-shrink-0" />
+              )}
+            </div>
+            {variants.length > 1 ? (
+              <div className="flex items-center gap-1.5 mt-1 min-w-0">
+                <label
+                  htmlFor={`variety-select-${commodity.baseName}`}
+                  className="text-[12px] text-[var(--hw-neutral-500)] flex-shrink-0"
+                >
+                  {t("farmer.commodityDetail.variety", {}, "Variety")}:
+                </label>
+                <select
+                  id={`variety-select-${commodity.baseName}`}
+                  aria-label={`${commodity.name} ${t("farmer.commodityDetail.variety", {}, "Variety")}`}
+                  value={activeVariantId}
+                  onChange={(e) => onSelectVariant?.(commodity.baseName, e.target.value)}
+                  className="text-[12px] font-medium text-[var(--hw-neutral-800)] bg-[var(--hw-neutral-50)] border border-[var(--hw-neutral-200)] rounded-lg px-2 py-0.5 min-w-0 max-w-full truncate outline-none focus:border-[var(--hw-green-600)] cursor-pointer"
+                >
+                  {variants.map((v) => (
+                    <option key={v.id} value={v.id}>
+                      {v.variety || v.name || commodity.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            ) : singleVarietyLabel ? (
+              <p className="text-[12px] text-[var(--hw-neutral-500)] mt-0.5 truncate">
+                {t("farmer.commodityDetail.variety", {}, "Variety")}:{" "}
+                <span className="font-medium text-[var(--hw-neutral-700)]">{singleVarietyLabel}</span>
+              </p>
+            ) : null}
           </div>
         </div>
-        <div className={`flex items-center gap-1 flex-shrink-0 ${data.trendLoading ? 'text-[var(--hw-neutral-500)]' : moveCfg.color}`}>
+        <div className={`flex items-center gap-1 flex-shrink-0 pt-0.5 ${data.trendLoading ? 'text-[var(--hw-neutral-500)]' : moveCfg.color}`}>
           <MoveIcon className="w-3.5 h-3.5" />
           <span className="text-[13px] font-medium">
             {data.trendLoading
@@ -476,35 +590,35 @@ const CropPriceCard = ({ commodity, data, onViewDetails, isPreferred = false }) 
 
       {/* 4-Tier Market Price Grid */}
       <div className="grid grid-cols-2 gap-y-3 gap-x-4 my-1">
-        <div>
-          <p className="text-[11px] font-semibold text-[var(--hw-neutral-500)] uppercase tracking-wider">
+        <div className="min-w-0 flex flex-col justify-between">
+          <p className="text-[11px] font-semibold text-[var(--hw-neutral-500)] uppercase tracking-wider leading-snug break-words">
             BANGKEROHAN RETAIL
           </p>
-          <p className="text-[15px] font-bold text-[var(--hw-neutral-900)] mt-0.5">
+          <p className="text-[15px] font-bold text-[var(--hw-neutral-900)] mt-1">
             {formatPriceValue(data.bangkerohanRetail)}
           </p>
         </div>
-        <div>
-          <p className="text-[11px] font-semibold text-[var(--hw-neutral-500)] uppercase tracking-wider">
-            DFTC RETAIL
+        <div className="min-w-0 flex flex-col justify-between">
+          <p className="text-[11px] font-semibold text-[var(--hw-neutral-500)] uppercase tracking-wider leading-snug break-words">
+            Dvo Food Trm Cmplx Retail
           </p>
-          <p className="text-[15px] font-bold text-[var(--hw-neutral-900)] mt-0.5">
+          <p className="text-[15px] font-bold text-[var(--hw-neutral-900)] mt-1">
             {formatPriceValue(data.dftcRetail)}
           </p>
         </div>
-        <div>
-          <p className="text-[11px] font-semibold text-[var(--hw-neutral-500)] uppercase tracking-wider">
+        <div className="min-w-0 flex flex-col justify-between">
+          <p className="text-[11px] font-semibold text-[var(--hw-neutral-500)] uppercase tracking-wider leading-snug break-words">
             BANGKEROHAN WHOLESALE
           </p>
-          <p className="text-[15px] font-bold text-[var(--hw-neutral-900)] mt-0.5">
+          <p className="text-[15px] font-bold text-[var(--hw-neutral-900)] mt-1">
             {formatPriceValue(data.bangkerohanWholesale)}
           </p>
         </div>
-        <div>
-          <p className="text-[11px] font-semibold text-[var(--hw-neutral-500)] uppercase tracking-wider">
-            DFTC WHOLESALE
+        <div className="min-w-0 flex flex-col justify-between">
+          <p className="text-[11px] font-semibold text-[var(--hw-neutral-500)] uppercase tracking-wider leading-snug break-words">
+            Dvo Food Trm Cmplx Wholesale
           </p>
-          <p className="text-[15px] font-bold text-[var(--hw-neutral-900)] mt-0.5">
+          <p className="text-[15px] font-bold text-[var(--hw-neutral-900)] mt-1">
             {formatPriceValue(data.dftcWholesale)}
           </p>
         </div>
@@ -540,6 +654,7 @@ function PricesPage() {
   const [searchQuery, setSearchQuery] = useState("");
   const [filter, setFilter] = useState(DEFAULT_FILTER);
   const [filterOpen, setFilterOpen] = useState(false);
+  const [selectedVariantByBase, setSelectedVariantByBase] = useState({});
 
   const { data: profileData } = useQuery({
     queryKey: ["farmer", "profile"],
@@ -617,114 +732,94 @@ function PricesPage() {
         bangkerohanWholesale: camelItem.prices?.bangkerohanWholesale ?? null,
         dftcRetail: camelItem.prices?.dftcRetail ?? null,
         dftcWholesale: camelItem.prices?.dftcWholesale ?? null,
+        estimatedFields: camelItem.prices?.estimatedFields || {},
       };
 
       const variantItem = {
         id: camelItem.commodityId,
         name: camelItem.name,
+        baseName,
         category: cat,
-        variety: camelItem.variety,
+        variety: camelItem.variety ?? null,
         unitOfMeasure: uom,
+        isTop10: Boolean(camelItem.isTop10),
+        updatedAt: camelItem.updatedAt || null,
         displayData: itemPrices,
+        forecast: camelItem.forecast || null,
+        historicalMovement: camelItem.historicalMovement || camelItem.historical_movement || "Insufficient Data",
+        priceDifference: camelItem.priceDifference ?? camelItem.price_difference ?? null,
+        previousPrice: camelItem.previousPrice ?? camelItem.previous_price ?? null,
+        volatilityReason: camelItem.volatilityReason || camelItem.volatility_reason || null,
+        volatilityCategory: camelItem.volatilityCategory || camelItem.volatility_category || null,
+        volatilityNotes: camelItem.volatilityNotes || camelItem.volatility_notes || null,
       };
-
-      const itemVolReason = camelItem.volatilityReason || camelItem.volatility_reason || null;
-      const itemVolCat = camelItem.volatilityCategory || camelItem.volatility_category || null;
-      const itemVolNotes = camelItem.volatilityNotes || camelItem.volatility_notes || null;
 
       if (!baseMap.has(baseName)) {
         baseMap.set(baseName, {
-          id: camelItem.commodityId,
+          baseName,
           name: baseName,
-          baseName: baseName,
-          category: cat,
-          unitOfMeasure: uom,
-          isTop10: true,
-          displayData: { ...itemPrices },
           variants: [variantItem],
-          forecast: camelItem.forecast || null,
-          historicalMovement: camelItem.historicalMovement || camelItem.historical_movement || "Insufficient Data",
-          priceDifference: camelItem.priceDifference ?? camelItem.price_difference ?? null,
-          previousPrice: camelItem.previousPrice ?? camelItem.previous_price ?? null,
-          volatilityReason: itemVolReason,
-          volatilityCategory: itemVolCat,
-          volatilityNotes: itemVolNotes,
         });
       } else {
         const existing = baseMap.get(baseName);
-        existing.variants.push(variantItem);
-
-        if (!existing.volatilityReason && itemVolReason) {
-          existing.volatilityReason = itemVolReason;
-          existing.volatilityCategory = itemVolCat;
-          existing.volatilityNotes = itemVolNotes;
-        }
-
-        if (!existing.category && cat) {
-          existing.category = cat;
-        }
-
-        const candidateMovement = camelItem.historicalMovement || camelItem.historical_movement;
-        if ((!existing.historicalMovement || existing.historicalMovement === "Insufficient Data") && candidateMovement && candidateMovement !== "Insufficient Data") {
-          existing.historicalMovement = candidateMovement;
-          existing.priceDifference = camelItem.priceDifference ?? camelItem.price_difference ?? null;
-          existing.previousPrice = camelItem.previousPrice ?? camelItem.previous_price ?? null;
-        }
-
-        const existingHasPrice = [
-          existing.displayData.bangkerohanRetail,
-          existing.displayData.bangkerohanWholesale,
-          existing.displayData.dftcRetail,
-          existing.displayData.dftcWholesale
-        ].some(v => v != null);
-
-        const thisHasPrice = [
-          itemPrices.bangkerohanRetail,
-          itemPrices.bangkerohanWholesale,
-          itemPrices.dftcRetail,
-          itemPrices.dftcWholesale
-        ].some(v => v != null);
-
-        if (!existingHasPrice && thisHasPrice) {
-          existing.id = camelItem.commodityId;
-        }
-
-        existing.displayData = {
-          bangkerohanRetail: existing.displayData.bangkerohanRetail ?? itemPrices.bangkerohanRetail,
-          bangkerohanWholesale: existing.displayData.bangkerohanWholesale ?? itemPrices.bangkerohanWholesale,
-          dftcRetail: existing.displayData.dftcRetail ?? itemPrices.dftcRetail,
-          dftcWholesale: existing.displayData.dftcWholesale ?? itemPrices.dftcWholesale,
-        };
-        if (!existing.forecast && camelItem.forecast) {
-          existing.forecast = camelItem.forecast;
+        if (!existing.variants.some((v) => String(v.id) === String(variantItem.id))) {
+          existing.variants.push(variantItem);
         }
       }
     });
 
+    const grouped = Array.from(baseMap.values()).map((group) => {
+      const sortedVariants = [...group.variants].sort(compareVariantsForDefault);
+      const defaultVariant = sortedVariants[0];
+      return {
+        ...defaultVariant,
+        name: group.name,
+        baseName: group.baseName,
+        variants: sortedVariants,
+        defaultVariantId: defaultVariant.id,
+      };
+    });
+
     return {
-      commodities: Array.from(baseMap.values()),
+      commodities: grouped,
     };
-  }, [apiData, dashboardPrices, queryClient]);
+  }, [apiData, cachedPriceList, dashboardPrices]);
+
+  const activeCommodities = useMemo(() => {
+    return commodities.map((commodity) => {
+      const manualId = selectedVariantByBase[commodity.baseName];
+      const activeVariant =
+        (manualId && commodity.variants.find((v) => String(v.id) === String(manualId))) ||
+        commodity.variants[0];
+      return {
+        ...activeVariant,
+        name: commodity.name,
+        baseName: commodity.baseName,
+        variants: commodity.variants,
+        activeVariantId: activeVariant.id,
+      };
+    });
+  }, [commodities, selectedVariantByBase]);
 
   const priceTrendQueries = useQueries({
-    queries: commodities.map((commodity) => ({
-      queryKey: ["farmer-price-card-trend", commodity.id, "bangkerohan_retail", 7],
-      queryFn: () => pricesApi.getPriceDetail(commodity.id, {
+    queries: activeCommodities.map((commodity) => ({
+      queryKey: ["farmer-price-card-trend", commodity.activeVariantId, "bangkerohan_retail", 7],
+      queryFn: () => pricesApi.getPriceDetail(commodity.activeVariantId, {
         price_type: "bangkerohan_retail",
         horizon: 7,
         records_limit: 100,
       }),
       // Warm detailed trend data for preferred crops. Other top-10 crops fetch
       // their detail data when the farmer opens them, then autosave persists it.
-      enabled: Boolean(commodity.id) && preferredMatcher.isPreferred(commodity),
+      enabled: Boolean(commodity.activeVariantId) && preferredMatcher.isPreferred(commodity),
       staleTime: 60 * 1000,
       refetchOnMount: refetchOnMountIfOnline(true),
     })),
   });
 
   const priceTrendByCommodity = useMemo(
-    () => new Map(commodities.map((commodity, index) => [
-      commodity.id,
+    () => new Map(activeCommodities.map((commodity, index) => [
+      commodity.activeVariantId,
       {
         trendDetail: priceTrendQueries[index]?.data,
         // Disabled detail queries have TanStack Query's initial `isPending`
@@ -736,7 +831,7 @@ function PricesPage() {
         trendError: priceTrendQueries[index]?.isError,
       },
     ])),
-    [commodities, priceTrendQueries],
+    [activeCommodities, priceTrendQueries, preferredMatcher],
   );
 
   const activeCount = (filter.direction !== "All" ? 1 : 0)
@@ -750,9 +845,9 @@ function PricesPage() {
   }, [commodities]);
 
   const visible = useMemo(() => {
-    let list = commodities.map(commodity => {
+    let list = activeCommodities.map(commodity => {
       const data = commodity.displayData;
-      const trendInfo = priceTrendByCommodity.get(commodity.id) || {};
+      const trendInfo = priceTrendByCommodity.get(commodity.activeVariantId) || {};
       const forecastDirection = getForecastDirection(trendInfo.trendDetail, commodity.forecast);
       const movement = getHistoricalMovement(commodity, trendInfo.trendDetail);
 
@@ -812,7 +907,7 @@ function PricesPage() {
     }
 
     return sortWithPreferredFirst(list, preferredCrops, secondaryCompare);
-  }, [searchQuery, filter, commodities, priceTrendByCommodity, preferredCrops]);
+  }, [searchQuery, filter, activeCommodities, priceTrendByCommodity, preferredCrops]);
 
   const sortLabelMap = {
     "name": t("farmer.prices.sort_name", {}, "Commodity name (A–Z)"),
@@ -982,11 +1077,14 @@ function PricesPage() {
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 md:gap-4">
           {visible.map((c) => (
             <CropPriceCard
-              key={c.id}
+              key={c.baseName}
               commodity={c}
               data={c.displayData}
               isPreferred={isPreferredCrop(c, preferredCrops)}
-              onViewDetails={() => navigate(`/farmer/prices/${c.id}`)}
+              onSelectVariant={(baseName, variantId) =>
+                setSelectedVariantByBase((prev) => ({ ...prev, [baseName]: variantId }))
+              }
+              onViewDetails={() => navigate(`/farmer/prices/${c.activeVariantId}`)}
             />
           ))}
         </div>

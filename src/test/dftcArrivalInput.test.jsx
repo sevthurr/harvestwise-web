@@ -87,7 +87,8 @@ describe('DFTCArrivalInput Unified Entry & Excel-Aligned Review', () => {
     renderDFTCArrivalInput();
 
     expect(screen.getByText('Add Arrival Volume')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /DFTC Arrival/i })).toBeInTheDocument();
+    expect(screen.getByText('Record commodity arrival volumes dropped at Davao Food Terminal Complex (DFTC)')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^DFTC Arrival$/i })).toBeNull();
     expect(screen.queryByRole('button', { name: /Bankerohan Arrival/i })).toBeNull();
 
     // Retail and Wholesale must NOT be present
