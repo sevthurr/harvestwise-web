@@ -46,6 +46,26 @@ export async function getMarketTrendReport(params = {}) {
   return parseResponse(await apiGet(`/dftc/reports/market-trends${qs ? `?${qs}` : ""}`));
 }
 
+export async function getActiveDrafts() {
+  return parseResponse(await apiGet("/dftc/drafts/active"));
+}
+
+export async function submitPriceDraftForReview(payload) {
+  return parseResponse(await apiPost("/dftc/price-draft/submit-for-review", payload));
+}
+
+export async function returnPriceDraftForCorrection(payload) {
+  return parseResponse(await apiPost("/dftc/price-draft/return-for-correction", payload));
+}
+
+export async function submitArrivalDraftForReview(payload) {
+  return parseResponse(await apiPost("/dftc/arrival-draft/submit-for-review", payload));
+}
+
+export async function returnArrivalDraftForCorrection(payload) {
+  return parseResponse(await apiPost("/dftc/arrival-draft/return-for-correction", payload));
+}
+
 export const dftcApi = {
   getAuditLogs,
   recordActivity,
@@ -53,4 +73,9 @@ export const dftcApi = {
   approveEditApprovalRequest,
   rejectEditApprovalRequest,
   getMarketTrendReport,
+  getActiveDrafts,
+  submitPriceDraftForReview,
+  returnPriceDraftForCorrection,
+  submitArrivalDraftForReview,
+  returnArrivalDraftForCorrection,
 };

@@ -25,7 +25,12 @@ import { UserAvatar } from "../profile/UserAvatar";
 import { useAuth } from "../../contexts/AuthContext";
 import { useBackgroundProcess, INGESTION_QUERY_PREFIXES } from "../../contexts/BackgroundProcessContext";
 import { formatManilaTime, formatPersonName } from "../../utils/apiTransforms";
-import { prefetchDftcTrends, prefetchDftcWorkspace } from "../../hooks/dftcWorkspaceQueries";
+import {
+  DFTC_ACTIVE_DRAFTS_KEY,
+  fetchDftcActiveDrafts,
+  prefetchDftcTrends,
+  prefetchDftcWorkspace,
+} from "../../hooks/dftcWorkspaceQueries";
 import { isPrivilegedDftcPosition } from "../../../dftc/utils/positionAccess";
 
 const DFTC_NAV = [
@@ -161,17 +166,55 @@ function DFTCLayoutInner() {
         return 0;
       }
     },
-    staleTime: 5 * 60 * 1000,
-    refetchOnMount: false,
-    refetchOnWindowFocus: false,
+    staleTime: 0,
+    refetchOnMount: "always",
+    refetchOnWindowFocus: true,
     refetchOnReconnect: true,
+    refetchInterval: 30000,
+    refetchIntervalInBackground: false,
   });
   const unreadCount = typeof unreadData === "number" ? unreadData : (unreadData?.unread_count ?? 0);
 
-  useNotificationEvent("NOTIFICATION_CREATED", () => {
+  useNotificationEvent("NOTIFICATION_CREATED", (data) => {
     queryClient.invalidateQueries({ queryKey: ["notifications", "unread-count"] });
     queryClient.invalidateQueries({ queryKey: STAFF_NOTIFICATION_KEY });
+    const cat = data?.category || "";
+    if (
+      !cat ||
+      cat === "draft_ready_for_review" ||
+      cat === "draft_returned_for_correction" ||
+      cat === "draft_finalized"
+    ) {
+      queryClient.invalidateQueries({ queryKey: DFTC_ACTIVE_DRAFTS_KEY });
+    }
   });
+
+  useNotificationEvent("DFTC_DRAFTS_UPDATED", () => {
+    queryClient.invalidateQueries({ queryKey: DFTC_ACTIVE_DRAFTS_KEY });
+  });
+
+  const userId = user?.id || user?.user_id || null;
+  const { data: activeDraftsData } = useQuery({
+    queryKey: [...DFTC_ACTIVE_DRAFTS_KEY, userId || "anon"],
+    queryFn: async () => {
+      try {
+        return await fetchDftcActiveDrafts();
+      } catch {
+        return { entries: [] };
+      }
+    },
+    enabled: Boolean(userId && String(roleName).toUpperCase() === "DFTC"),
+    staleTime: 30 * 1000,
+    refetchOnMount: true,
+    refetchOnWindowFocus: true,
+    refetchOnReconnect: true,
+    refetchInterval: 30000,
+    refetchIntervalInBackground: false,
+  });
+
+  const hasSubmitDataAttention = (activeDraftsData?.entries || []).some((entry) =>
+    isPrivilegedPosition ? entry?.status === "for_review" : entry?.status === "for_correction"
+  );
 
   const handlePasswordRotated = async () => {
     setRotated(true);
@@ -309,13 +352,25 @@ function DFTCLayoutInner() {
         <nav className="flex-1 overflow-y-auto p-2 space-y-0.5 pt-3">
           {DFTC_NAV.map(({ id, label, path, Icon }) => {
     const isActive = active === id;
+    const showAttentionDot = id === "input" && hasSubmitDataAttention;
     return <button
       key={id}
       onClick={() => navigate(path)}
+      title={showAttentionDot ? "Entries require your attention." : undefined}
+      aria-label={showAttentionDot ? `${label} — Entries require your attention.` : undefined}
       className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg transition-all text-left ${isActive ? "bg-[var(--hw-green-700)] text-white" : "text-[var(--hw-neutral-600)] hover:bg-[var(--hw-neutral-100)] hover:text-[var(--hw-neutral-900)]"}`}
     >
                 <Icon className="w-4 h-4 flex-shrink-0" />
-                <span className="text-[13px] font-medium">{label}</span>
+                <span className="text-[13px] font-medium flex-1 truncate">{label}</span>
+                {showAttentionDot && (
+                  <span
+                    data-testid="submit-data-attention-dot"
+                    className={`w-2 h-2 rounded-full shrink-0 ${
+                      isActive ? "bg-amber-400" : "bg-amber-500"
+                    }`}
+                    aria-hidden="true"
+                  />
+                )}
               </button>;
   })}
         </nav>
@@ -350,12 +405,24 @@ function DFTCLayoutInner() {
         <div className="flex items-stretch">
           {DFTC_NAV.map(({ id, label, path, Icon }) => {
     const isActive = active === id;
+    const showAttentionDot = id === "input" && hasSubmitDataAttention;
     return <button
       key={id}
       onClick={() => navigate(path)}
+      title={showAttentionDot ? "Entries require your attention." : undefined}
+      aria-label={showAttentionDot ? `${label} — Entries require your attention.` : undefined}
       className={`flex-1 min-w-0 flex flex-col items-center justify-center gap-0.5 py-2 transition-colors ${isActive ? "text-[var(--hw-green-700)]" : "text-[var(--hw-neutral-500)]"}`}
     >
-                <Icon className="w-5 h-5" />
+                <div className="relative inline-flex">
+                  <Icon className="w-5 h-5" />
+                  {showAttentionDot && (
+                    <span
+                      data-testid="submit-data-mobile-attention-dot"
+                      className="absolute -top-0.5 -right-1 w-2 h-2 rounded-full bg-amber-500"
+                      aria-hidden="true"
+                    />
+                  )}
+                </div>
                 <span className="text-[10.5px] xs:text-[11px] font-medium leading-tight truncate max-w-full px-0.5">{label}</span>
               </button>;
   })}
