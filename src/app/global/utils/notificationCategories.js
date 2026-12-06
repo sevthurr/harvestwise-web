@@ -181,6 +181,30 @@ export const NOTIFICATION_CATEGORIES = {
     actionLabel: "View Summary",
     reason: "Validation finished for your uploaded file.",
   },
+  draft_ready_for_review: {
+    Icon: ClipboardCheck,
+    color: "text-emerald-700",
+    bg: "bg-emerald-50",
+    urgency: "attention",
+    actionLabel: "Review Entry",
+    reason: "An encoded entry has been marked ready for review.",
+  },
+  draft_returned_for_correction: {
+    Icon: TriangleAlert,
+    color: "text-amber-600",
+    bg: "bg-amber-50",
+    urgency: "attention",
+    actionLabel: "Fix Marked Fields",
+    reason: "A reviewer returned this entry with specific fields marked for correction.",
+  },
+  draft_finalized: {
+    Icon: CircleCheck,
+    color: "text-emerald-600",
+    bg: "bg-emerald-50",
+    urgency: "success",
+    actionLabel: "View Saved Data",
+    reason: "Your submitted entry was reviewed and finalized.",
+  },
 
   // SuperAdmin / Admin
   pipeline_failed: {

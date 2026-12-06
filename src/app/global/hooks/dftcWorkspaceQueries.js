@@ -4,6 +4,7 @@ import * as dftcApi from "../../../services/api/dftcApi";
 
 export const DFTC_HOME_KEY = ["dftc", "home"];
 export const DFTC_SUBMISSIONS_KEY = ["dftc", "submissions"];
+export const DFTC_ACTIVE_DRAFTS_KEY = ["dftc", "active-drafts"];
 // Separate key for the home page's recent-activity preview — smaller payload,
 // never shares the cache entry with the full submissions list (page_size=50).
 export const DFTC_SUBMISSIONS_RECENT_KEY = ["dftc", "submissions-recent"];
@@ -24,6 +25,10 @@ export async function fetchDftcSubmissions() {
   return parseResponse(await apiGet("/dftc/submissions?page=1&page_size=50", { timeoutMs: 30000 }));
 }
 
+export async function fetchDftcActiveDrafts() {
+  return parseResponse(await apiGet("/dftc/drafts/active", { timeoutMs: 15000 }));
+}
+
 // Lightweight fetch for the home page — today's activity only needs the
 // most recent records, and page_size=10 stays well under the 10 MB cache limit.
 export async function fetchDftcSubmissionsRecent() {
@@ -36,6 +41,7 @@ export async function fetchDftcStaff() {
   return items.map((staff) => ({
     id: staff.id,
     user_id: staff.user_id,
+    position_id: staff.position_id || null,
     name: [staff.first_name, staff.middle_name, staff.last_name, staff.suffix]
       .filter(Boolean)
       .join(" ")
