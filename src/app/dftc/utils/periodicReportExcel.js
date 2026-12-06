@@ -382,44 +382,45 @@ export async function buildPeriodicArrivalWorkbook({
 
   wsOverall.columns = [
     { width: 6 },
-    { width: 28 },
+    { width: 26 },
+    { width: 15 },
+    { width: 13 },
+    { width: 15 },
+    { width: 13 },
+    { width: 26 },
     { width: 16 },
-    { width: 16 },
-    { width: 16 },
-    { width: 16 },
-    { width: 18 },
   ];
 
-  wsOverall.mergeCells("A1:G1");
+  wsOverall.mergeCells("A1:H1");
   wsOverall.getCell("A1").value = titleText;
   wsOverall.getCell("A1").font = { name: "Tahoma", size: 12, bold: true };
   wsOverall.getCell("A1").alignment = { horizontal: "center", vertical: "middle" };
 
-  wsOverall.mergeCells("A2:G2");
+  wsOverall.mergeCells("A2:H2");
   wsOverall.getCell("A2").value = periodSubtitle;
   wsOverall.getCell("A2").font = { name: "Tahoma", size: 11 };
   wsOverall.getCell("A2").alignment = { horizontal: "center", vertical: "middle" };
 
   wsOverall.addRow([]);
 
-  const h1 = wsOverall.addRow(["No.", "Commodity", "FARM SOURCE", "", "OTHER SOURCES", "", "OVERALL TOTAL"]);
-  const h2 = wsOverall.addRow(["", "", "Volume (kg)", "Percentage (%)", "Volume (kg)", "Percentage (%)", ""]);
+  const h1 = wsOverall.addRow(["No.", "Commodity", "FARM SOURCE", "", "OTHER SOURCES", "", "", "OVERALL TOTAL"]);
+  const h2 = wsOverall.addRow(["", "", "Volume (kg)", "Percentage (%)", "Volume (kg)", "Percentage (%)", "Source", ""]);
   wsOverall.mergeCells("A4:A5");
   wsOverall.mergeCells("B4:B5");
   wsOverall.mergeCells("C4:D4");
-  wsOverall.mergeCells("E4:F4");
-  wsOverall.mergeCells("G4:G5");
+  wsOverall.mergeCells("E4:G4");
+  wsOverall.mergeCells("H4:H5");
 
   for (const r of [h1, h2]) {
     r.height = 18;
     r.eachCell({ includeEmpty: true }, (cell, colNumber) => {
-      if (colNumber > 7) return;
+      if (colNumber > 8) return;
       cell.font = { name: "Tahoma", size: 9, bold: true };
       cell.alignment = { horizontal: "center", vertical: "middle", wrapText: true };
       cell.border = thinBorder;
       if (colNumber === 3 || colNumber === 4) cell.fill = pinkFill;
-      else if (colNumber === 5 || colNumber === 6) cell.fill = greenFill;
-      else if (colNumber === 7) cell.fill = yellowFill;
+      else if (colNumber === 5 || colNumber === 6 || colNumber === 7) cell.fill = greenFill;
+      else if (colNumber === 8) cell.fill = yellowFill;
     });
   }
 
@@ -435,40 +436,54 @@ export async function buildPeriodicArrivalWorkbook({
     if (r.overallTotal != null) sumCombined += Number(r.overallTotal);
   });
 
+  const getRowSourceText = (r) => {
+    const otherVal = r.otherSources != null ? Number(r.otherSources) : 0;
+    if (!Number.isFinite(otherVal) || otherVal <= 0) return "";
+    if (typeof r.otherSourceText === "string" && r.otherSourceText.trim()) return r.otherSourceText.trim();
+    if (Array.isArray(r.otherSourceLocations) && r.otherSourceLocations.length > 0) {
+      return r.otherSourceLocations.map((s) => String(s || "").trim()).filter(Boolean).join(", ");
+    }
+    if (typeof r.origin_province === "string" && r.origin_province.trim()) return r.origin_province.trim();
+    return "";
+  };
+
   rows.forEach((r, idx) => {
     const rowIdx = startDataRow + idx;
     const fVal = r.farmSource != null && Number(r.farmSource) > 0 ? Number(r.farmSource.toFixed(2)) : null;
     const oVal = r.otherSources != null && Number(r.otherSources) > 0 ? Number(r.otherSources.toFixed(2)) : null;
     const cVal = r.overallTotal != null && Number(r.overallTotal) > 0 ? Number(r.overallTotal.toFixed(2)) : null;
+    const sourceText = getRowSourceText(r);
 
     const fPctResult = cVal && cVal > 0 && fVal != null ? Number((fVal / cVal).toFixed(4)) : null;
     const oPctResult = cVal && cVal > 0 && oVal != null ? Number((oVal / cVal).toFixed(4)) : null;
 
     const row = wsOverall.addRow([
       r.no,
-      r.variety ? `${r.commodityName} (${r.variety})` : r.commodityName,
+      r.variety && r.variety !== "Regular" ? `${r.commodityName} (${r.variety})` : r.commodityName,
       fVal,
       fPctResult != null
-        ? { formula: `IF(G${rowIdx}>0, C${rowIdx}/G${rowIdx}, "")`, result: fPctResult }
+        ? { formula: `IF(H${rowIdx}>0, C${rowIdx}/H${rowIdx}, "")`, result: fPctResult }
         : null,
       oVal,
       oPctResult != null
-        ? { formula: `IF(G${rowIdx}>0, E${rowIdx}/G${rowIdx}, "")`, result: oPctResult }
+        ? { formula: `IF(H${rowIdx}>0, E${rowIdx}/H${rowIdx}, "")`, result: oPctResult }
         : null,
+      sourceText || "",
       cVal != null
         ? { formula: `IF(OR(C${rowIdx}>0,E${rowIdx}>0), SUM(C${rowIdx},E${rowIdx}), "")`, result: cVal }
         : null,
     ]);
-    row.height = 15;
+    row.height = sourceText ? Math.max(15, Math.ceil(sourceText.length / 22) * 13 + 4) : 15;
     row.eachCell({ includeEmpty: true }, (cell, colNumber) => {
-      if (colNumber > 7) return;
-      cell.font = { name: "Tahoma", size: 9, bold: colNumber === 7 && cVal != null };
+      if (colNumber > 8) return;
+      cell.font = { name: "Tahoma", size: 9, bold: colNumber === 8 && cVal != null };
       cell.border = thinBorder;
       if (colNumber === 1) cell.alignment = { horizontal: "center", vertical: "middle" };
-      else if (colNumber === 2) cell.alignment = { horizontal: "left", vertical: "middle" };
+      else if (colNumber === 2) cell.alignment = { horizontal: "left", vertical: "middle", wrapText: true };
+      else if (colNumber === 7) cell.alignment = { horizontal: "left", vertical: "middle", wrapText: true };
       else {
         cell.alignment = { horizontal: "right", vertical: "middle" };
-        if (colNumber === 3 || colNumber === 5 || colNumber === 7) cell.numFmt = "#,##0.00";
+        if (colNumber === 3 || colNumber === 5 || colNumber === 8) cell.numFmt = "#,##0.00";
         else if (colNumber === 4 || colNumber === 6) cell.numFmt = "0.00%";
       }
     });
@@ -481,24 +496,27 @@ export async function buildPeriodicArrivalWorkbook({
     "TOTAL",
     "",
     { formula: `SUM(C${startDataRow}:C${endDataRow})`, result: Number(sumFarm.toFixed(2)) },
-    { formula: `IF(G${totRowIdx}>0, C${totRowIdx}/G${totRowIdx}, 0)`, result: totFarmPct },
+    { formula: `IF(H${totRowIdx}>0, C${totRowIdx}/H${totRowIdx}, 0)`, result: totFarmPct },
     { formula: `SUM(E${startDataRow}:E${endDataRow})`, result: Number(sumOther.toFixed(2)) },
-    { formula: `IF(G${totRowIdx}>0, E${totRowIdx}/G${totRowIdx}, 0)`, result: totOtherPct },
-    { formula: `SUM(G${startDataRow}:G${endDataRow})`, result: Number(sumCombined.toFixed(2)) },
+    { formula: `IF(H${totRowIdx}>0, E${totRowIdx}/H${totRowIdx}, 0)`, result: totOtherPct },
+    "",
+    { formula: `SUM(H${startDataRow}:H${endDataRow})`, result: Number(sumCombined.toFixed(2)) },
   ]);
   wsOverall.mergeCells(`A${totRowIdx}:B${totRowIdx}`);
   totRow.height = 18;
   totRow.eachCell({ includeEmpty: true }, (cell, colNumber) => {
-    if (colNumber > 7) return;
+    if (colNumber > 8) return;
     cell.font = { name: "Tahoma", size: 9, bold: true };
     cell.border = thinBorder;
     if (colNumber <= 2) cell.alignment = { horizontal: "center", vertical: "middle" };
+    else if (colNumber === 7) cell.alignment = { horizontal: "left", vertical: "middle" };
     else {
       cell.alignment = { horizontal: "right", vertical: "middle" };
-      if (colNumber === 3 || colNumber === 5 || colNumber === 7) cell.numFmt = "#,##0.00";
+      if (colNumber === 3 || colNumber === 5 || colNumber === 8) cell.numFmt = "#,##0.00";
       else if (colNumber === 4 || colNumber === 6) cell.numFmt = "0.00%";
     }
   });
+  wsOverall.pageSetup.printArea = `A1:H${totRowIdx}`;
 
   // Ranking sections on OVERALL TOTAL
   const rankedOverall = [...rows]
@@ -603,6 +621,7 @@ export async function buildPeriodicArrivalWorkbook({
     headerFillObj,
     getDayVal,
     getTotalVal,
+    includeSourceCol = false,
   }) => {
     const ws = wb.addWorksheet(sheetName, {
       pageSetup: {
@@ -616,9 +635,11 @@ export async function buildPeriodicArrivalWorkbook({
 
     const numDays = dayColumns.length;
     const totalColIdx = 3 + numDays;
+    const lastColIdx = includeSourceCol ? totalColIdx + 1 : totalColIdx;
     const firstDayLetter = getExcelColumnLetter(3);
     const lastDayLetter = getExcelColumnLetter(2 + Math.max(1, numDays));
     const totalColLetter = getExcelColumnLetter(totalColIdx);
+    const lastColLetter = getExcelColumnLetter(lastColIdx);
 
     ws.getColumn(1).width = 6;
     ws.getColumn(2).width = 28;
@@ -626,13 +647,16 @@ export async function buildPeriodicArrivalWorkbook({
       ws.getColumn(3 + i).width = numDays <= 7 ? 12 : 8;
     }
     ws.getColumn(totalColIdx).width = 16;
+    if (includeSourceCol) {
+      ws.getColumn(lastColIdx).width = 28;
+    }
 
-    ws.mergeCells(`A1:${totalColLetter}1`);
+    ws.mergeCells(`A1:${lastColLetter}1`);
     ws.getCell("A1").value = titleText;
     ws.getCell("A1").font = { name: "Tahoma", size: 12, bold: true };
     ws.getCell("A1").alignment = { horizontal: "center", vertical: "middle" };
 
-    ws.mergeCells(`A2:${totalColLetter}2`);
+    ws.mergeCells(`A2:${lastColLetter}2`);
     ws.getCell("A2").value = periodSubtitle;
     ws.getCell("A2").font = { name: "Tahoma", size: 11 };
     ws.getCell("A2").alignment = { horizontal: "center", vertical: "middle" };
@@ -640,7 +664,7 @@ export async function buildPeriodicArrivalWorkbook({
     ws.addRow([]);
 
     const srcRow = ws.addRow([""]);
-    ws.mergeCells(`A4:${totalColLetter}4`);
+    ws.mergeCells(`A4:${lastColLetter}4`);
     srcRow.getCell(1).value = {
       richText: [
         { text: "Source: ", font: { name: "Tahoma", size: 9 } },
@@ -655,13 +679,14 @@ export async function buildPeriodicArrivalWorkbook({
       "Commodity",
       ...dayColumns.map((dc) => dc.shortLabel || String(dc.dayNum)),
       "OVERALL TOTAL",
+      ...(includeSourceCol ? ["Source"] : []),
     ];
     const hdrRow = ws.addRow(headerCells);
     hdrRow.height = 20;
-    for (let c = 1; c <= totalColIdx; c++) {
+    for (let c = 1; c <= lastColIdx; c++) {
       const cell = hdrRow.getCell(c);
       cell.font = { name: "Tahoma", size: 9, bold: true };
-      cell.alignment = { horizontal: "center", vertical: "middle", wrapText: true };
+      cell.alignment = { horizontal: includeSourceCol && c === lastColIdx ? "left" : "center", vertical: "middle", wrapText: true };
       cell.border = thinBorder;
       cell.fill = headerFillObj;
     }
@@ -687,10 +712,11 @@ export async function buildPeriodicArrivalWorkbook({
           ? Number(dayVals.reduce((a, b) => a + (b || 0), 0).toFixed(2))
           : null;
       if (rowTotNum != null) grandTotal += rowTotNum;
+      const sourceText = includeSourceCol ? getRowSourceText(r) : "";
 
       const dRow = ws.addRow([
         r.no,
-        r.variety ? `${r.commodityName} (${r.variety})` : r.commodityName,
+        r.variety && r.variety !== "Regular" ? `${r.commodityName} (${r.variety})` : r.commodityName,
         ...dayVals,
         rowTotNum != null
           ? {
@@ -698,9 +724,12 @@ export async function buildPeriodicArrivalWorkbook({
               result: rowTotNum,
             }
           : null,
+        ...(includeSourceCol ? [sourceText || ""] : []),
       ]);
-      dRow.height = 15;
-      for (let c = 1; c <= totalColIdx; c++) {
+      dRow.height = includeSourceCol && sourceText
+        ? Math.max(15, Math.ceil(sourceText.length / 24) * 13 + 4)
+        : 15;
+      for (let c = 1; c <= lastColIdx; c++) {
         const cell = dRow.getCell(c);
         cell.font = {
           name: "Tahoma",
@@ -710,7 +739,9 @@ export async function buildPeriodicArrivalWorkbook({
         cell.border = thinBorder;
         if (c === 1) cell.alignment = { horizontal: "center", vertical: "middle" };
         else if (c === 2) cell.alignment = { horizontal: "left", vertical: "middle" };
-        else {
+        else if (includeSourceCol && c === lastColIdx) {
+          cell.alignment = { horizontal: "left", vertical: "middle", wrapText: true };
+        } else {
           cell.alignment = { horizontal: "right", vertical: "middle" };
           cell.numFmt = "#,##0.00";
         }
@@ -731,20 +762,24 @@ export async function buildPeriodicArrivalWorkbook({
         formula: `SUM(${totalColLetter}${sStart}:${totalColLetter}${sEnd})`,
         result: Number(grandTotal.toFixed(2)),
       },
+      ...(includeSourceCol ? [""] : []),
     ];
     const sTotRow = ws.addRow(totRowCells);
     ws.mergeCells(`A${sEnd + 1}:B${sEnd + 1}`);
     sTotRow.height = 18;
-    for (let c = 1; c <= totalColIdx; c++) {
+    for (let c = 1; c <= lastColIdx; c++) {
       const cell = sTotRow.getCell(c);
       cell.font = { name: "Tahoma", size: 9, bold: true };
       cell.border = thinBorder;
       if (c <= 2) cell.alignment = { horizontal: "center", vertical: "middle" };
-      else {
+      else if (includeSourceCol && c === lastColIdx) {
+        cell.alignment = { horizontal: "left", vertical: "middle" };
+      } else {
         cell.alignment = { horizontal: "right", vertical: "middle" };
         cell.numFmt = "#,##0.00";
       }
     }
+    ws.pageSetup.printArea = `A1:${lastColLetter}${sEnd + 1}`;
   };
 
   buildSourceBreakdownSheet({
@@ -756,6 +791,7 @@ export async function buildPeriodicArrivalWorkbook({
     getDayVal: (r, dc) =>
       r.dailyFarmByDate?.[dc.isoDate] ?? r.dailyFarm?.[String(dc.dayNum)] ?? null,
     getTotalVal: (r) => r.farmSource,
+    includeSourceCol: false,
   });
 
   buildSourceBreakdownSheet({
@@ -767,6 +803,7 @@ export async function buildPeriodicArrivalWorkbook({
     getDayVal: (r, dc) =>
       r.dailyOtherByDate?.[dc.isoDate] ?? r.dailyOther?.[String(dc.dayNum)] ?? null,
     getTotalVal: (r) => r.otherSources,
+    includeSourceCol: true,
   });
 
   return wb;

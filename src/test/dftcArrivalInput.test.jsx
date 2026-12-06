@@ -87,7 +87,8 @@ describe('DFTCArrivalInput Unified Entry & Excel-Aligned Review', () => {
     renderDFTCArrivalInput();
 
     expect(screen.getByText('Add Arrival Volume')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /DFTC Arrival/i })).toBeInTheDocument();
+    expect(screen.getByText('Record commodity arrival volumes dropped at Davao Food Terminal Complex (DFTC)')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^DFTC Arrival$/i })).toBeNull();
     expect(screen.queryByRole('button', { name: /Bankerohan Arrival/i })).toBeNull();
 
     // Retail and Wholesale must NOT be present
@@ -643,9 +644,9 @@ describe('DFTCArrivalInput rows gained from the DB catalogue', () => {
     });
 
     // The variety has a row of its own: Galaxy and Milky Wave, each with a
-    // farm and an other-source input, in the desktop and the mobile layout.
+    // Three variants (Regular + Galaxy + Native) × 4 inputs each (farm + other, desktop + mobile) = 12.
     const block = commodityBlock('Ampalaya');
-    expect(within(block).getAllByPlaceholderText('0')).toHaveLength(8);
+    expect(within(block).getAllByPlaceholderText('0')).toHaveLength(12);
   });
 
   it('skips a catalogue item no category of ours can hold', async () => {
@@ -699,9 +700,9 @@ describe('DFTCArrivalInput rows gained from the DB catalogue', () => {
     // Galaxy is the mirror's row and Milky Wave is this user's: the
     // catalogue's twin of either must not add a second row. Two variants,
     // each with a farm and an other-source input, in the desktop and the
-    // mobile layout.
+    // Three variants (Regular + Galaxy + Native) × 4 inputs each = 12 (no duplicate Galaxy).
     const block = commodityBlock('Ampalaya');
-    expect(within(block).getAllByPlaceholderText('0')).toHaveLength(8);
+    expect(within(block).getAllByPlaceholderText('0')).toHaveLength(12);
   });
 
   it('does not offer a variety twice when the DB and the mirror spell it differently', async () => {

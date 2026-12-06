@@ -162,6 +162,9 @@ export async function getArrivalPressure(commodityId, year = null, source = null
   if (options.aggregateVarieties) {
     url += `&aggregate_varieties=true`;
   }
+  if (options.strictVariety) {
+    url += `&strict_variety=true`;
+  }
   return parseResponse(await apiGet(url));
 }
 

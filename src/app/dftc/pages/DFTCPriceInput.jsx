@@ -2424,6 +2424,14 @@ function DFTCPriceInput() {
         unplaceableRef.current.add(dbId);
         continue;
       }
+      // Do not inject arrival-only commodity-level (variety=NULL) rows as
+      // "Regular" under commodities that already have named varieties in Price Input.
+      if (!item.variety) {
+        const staticCom = PRICE_CATEGORIES.flatMap((c) => c.commodities).find((c) => c.id === row.commodityId);
+        if (staticCom && staticCom.variants.some((v) => v.name !== "Regular" && v.name !== "Base")) {
+          continue;
+        }
+      }
       const identity = variantIdentity(row.commodityName, row.variantName);
       if (identities.has(identity)) continue;
       identities.add(identity);

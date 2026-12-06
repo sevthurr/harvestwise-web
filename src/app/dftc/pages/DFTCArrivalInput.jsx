@@ -34,6 +34,8 @@ import { normalizeKey } from "../components/DFTCFilePreview.jsx";
 import { capitalizeNameInput, manilaTodayIso } from "../../global/utils/apiTransforms";
 import { useDftcCatalog } from "../../global/hooks/useDftcCatalog";
 import { useDftcStaff } from "../../global/hooks/useDftcStaff";
+import { useDftcArrivalLocations } from "../../global/hooks/useDftcArrivalLocations";
+import { SearchableLocationSelect } from "../components/SearchableLocationSelect";
 
 function hwId(name) {
   return _HW_NAME_TO_ID[name] ?? null;
@@ -163,8 +165,15 @@ function getCurrentWeekOfMonth(d = new Date()) {
   return 5;
 }
 
+const REGULAR_CATALOG_SUFFIX = "__regular__";
+
+function isRegularVariantName(name) {
+  const norm = String(name || "").trim().toLowerCase();
+  return !norm || norm === "regular" || norm === "base";
+}
+
 function emptyArrivalField(uom = "kg") {
-  return { farmSource: "", otherSource: "", uom };
+  return { farmSource: "", otherSource: "", otherSourceLocation: "", uom };
 }
 
 function formatDateLabel(iso) {
@@ -648,12 +657,132 @@ function CoverageOverlay({ onClose }) {
   );
 }
 
+// ─── Add Location Modal ──────────────────────────────────────────────────────
+function AddLocationModal({ initialName = "", existingLocations = [], onClose, onAdd }) {
+  const [name, setName] = useState(initialName);
+  const [error, setError] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.body.style.overflow = prevOverflow;
+    };
+  }, []);
+
+  async function handleSubmit(e) {
+    e.preventDefault();
+    const trimmed = name.trim();
+    if (!trimmed) {
+      setError("Location name is required.");
+      return;
+    }
+    if (trimmed.length > 100) {
+      setError("Location name must be 100 characters or fewer.");
+      return;
+    }
+    if (existingLocations.some((loc) => loc.trim().toLowerCase() === trimmed.toLowerCase())) {
+      setError(`"${trimmed}" already exists in the location list.`);
+      return;
+    }
+    setSubmitting(true);
+    setError("");
+    try {
+      await onAdd(trimmed);
+      onClose();
+    } catch (err) {
+      setError(err?.message || "Could not add location. Please try again.");
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backdrop-blur-[2px]">
+      <div className="bg-white rounded-2xl border border-[var(--hw-neutral-200)] shadow-[var(--shadow-lg)] w-full max-w-md max-h-[calc(100dvh-2rem)] overflow-y-auto">
+        <div className="flex items-center justify-between px-5 pt-5 pb-4 border-b border-[var(--hw-neutral-100)]">
+          <div>
+            <h2 className="text-[16px] font-bold text-[var(--hw-neutral-900)]">Add Location</h2>
+            <p className="text-[12px] text-[var(--hw-neutral-500)] mt-0.5">
+              Add a shared Other Sources location for DFTC arrival volume.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close Add Location modal"
+            className="p-1.5 rounded-xl hover:bg-[var(--hw-neutral-100)] text-[var(--hw-neutral-500)] cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <form onSubmit={handleSubmit} className="p-5 space-y-3.5">
+          <div>
+            <label htmlFor="add-location-name" className="block text-[12px] font-medium text-[var(--hw-neutral-800)] mb-1">
+              Location Name <span className="text-red-500">*</span>
+            </label>
+            <input
+              id="add-location-name"
+              type="text"
+              maxLength={100}
+              value={name}
+              onChange={(e) => {
+                setName(e.target.value);
+                setError("");
+              }}
+              placeholder="e.g. Tagum City"
+              className="w-full px-3.5 py-2.5 rounded-xl border border-[var(--hw-neutral-200)] text-[14px] text-[var(--hw-neutral-900)] focus:outline-none focus:border-[var(--hw-green-700)]"
+              autoFocus
+            />
+          </div>
+
+          {error && <p className="text-[12px] text-red-600">{error}</p>}
+
+          <div className="flex gap-2 pt-2">
+            <button
+              type="button"
+              onClick={onClose}
+              disabled={submitting}
+              className="flex-1 py-2.5 rounded-xl border border-[var(--hw-neutral-200)] text-[13px] font-medium text-[var(--hw-neutral-700)] hover:bg-[var(--hw-neutral-50)] cursor-pointer disabled:opacity-50"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={submitting}
+              className="flex-1 py-2.5 rounded-xl bg-[var(--hw-green-700)] text-white text-[13px] font-semibold hover:bg-[var(--hw-green-800)] cursor-pointer disabled:opacity-50"
+            >
+              {submitting ? "Adding..." : "Add Location"}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}
+
 // ─── Mobile Arrival Variant Row ──────────────────────────────────────────────
-function MobileArrivalVariantRow({ v, f, onUpdateFarm, onUpdateOther, onUpdateUom }) {
+function MobileArrivalVariantRow({
+  v,
+  f,
+  onUpdateFarm,
+  onUpdateOther,
+  onUpdateOtherLocation,
+  onUpdateUom,
+  locations = [],
+  isLocationOpen = false,
+  onLocationOpenChange,
+  onRequestAddLocation,
+  locationError = "",
+  canEditLocation = true,
+}) {
   const farmVal = parseFloat(f.farmSource) || 0;
   const otherVal = parseFloat(f.otherSource) || 0;
   const combined = farmVal + otherVal;
   const uom = f.uom || "kg";
+  const locationEnabled = otherVal > 0 && canEditLocation;
 
   return (
     <div className={`p-3 border-b border-[var(--hw-neutral-100)] ${hasValue(f) ? "bg-[var(--hw-green-50)]/20" : ""}`}>
@@ -670,7 +799,7 @@ function MobileArrivalVariantRow({ v, f, onUpdateFarm, onUpdateOther, onUpdateUo
         </select>
       </div>
       <div className="grid grid-cols-2 gap-2 mb-2">
-        <div>
+        <div className="min-w-0">
           <label className="block text-[10px] text-[var(--hw-neutral-500)] uppercase font-semibold mb-0.5">Farm Source</label>
           <input
             type="number"
@@ -685,7 +814,7 @@ function MobileArrivalVariantRow({ v, f, onUpdateFarm, onUpdateOther, onUpdateUo
             className="w-full px-2 py-1 text-right rounded-lg border border-[var(--hw-neutral-200)] bg-white text-[12px]"
           />
         </div>
-        <div>
+        <div className="min-w-0 flex flex-col gap-1.5">
           <label className="block text-[10px] text-[var(--hw-neutral-500)] uppercase font-semibold mb-0.5">Other Sources</label>
           <input
             type="number"
@@ -698,6 +827,19 @@ function MobileArrivalVariantRow({ v, f, onUpdateFarm, onUpdateOther, onUpdateUo
             onChange={(e) => onUpdateOther(e.target.value)}
             placeholder="0"
             className="w-full px-2 py-1 text-right rounded-lg border border-[var(--hw-neutral-200)] bg-white text-[12px]"
+          />
+          <SearchableLocationSelect
+            id={`mobile-loc-${v.id}`}
+            value={f.otherSourceLocation || ""}
+            options={locations}
+            disabled={!locationEnabled}
+            isOpen={isLocationOpen}
+            onOpenChange={onLocationOpenChange}
+            onChange={onUpdateOtherLocation}
+            onRequestAddLocation={onRequestAddLocation}
+            error={locationError}
+            ariaLabel={`${v.name} Other Sources location`}
+            triggerClassName="min-h-[38px]"
           />
         </div>
       </div>
@@ -722,6 +864,10 @@ export default function DFTCArrivalInput() {
   }
   const canSave = user ? isPrivilegedDftcPosition(user) : true;
   const { data: catalogData } = useDftcCatalog();
+  const { locations: arrivalLocations, createLocation: createArrivalLocation } = useDftcArrivalLocations();
+  const [openLocationDropdownId, setOpenLocationDropdownId] = useState(null);
+  const [addLocationModal, setAddLocationModal] = useState(null);
+  const [locationErrors, setLocationErrors] = useState({});
   const navigate = useNavigate();
   const location = useLocation();
   const queryClient = useQueryClient();
@@ -987,9 +1133,12 @@ export default function DFTCArrivalInput() {
     const map = new Map();
     for (const row of items) {
       const baseName = COMMODITY_NAME_OVERRIDES[row.name] ?? row.name;
-      map.set(nameSlug(baseName), row.id);
+      const baseKey = nameSlug(baseName);
       if (row.variety) {
-        map.set(`${nameSlug(baseName)}-${nameSlug(row.variety)}`, row.id);
+        map.set(`${baseKey}-${nameSlug(row.variety)}`, row.id);
+      } else {
+        map.set(`${baseKey}::${REGULAR_CATALOG_SUFFIX}`, row.id);
+        map.set(baseKey, row.id);
       }
     }
     catalogRef.current = map;
@@ -1293,17 +1442,71 @@ export default function DFTCArrivalInput() {
     if (parts.length > 2) {
       cleanVal = parts[0] + "." + parts.slice(1).join("");
     }
+    const parsedNum = parseFloat(cleanVal);
+    const shouldClearOtherLocation =
+      sourceKey === "otherSource" && (!cleanVal || isNaN(parsedNum) || parsedNum <= 0);
+
     setFields((prev) => {
       const cur = prev[variantId] || emptyArrivalField();
       return {
         ...prev,
         [variantId]: {
           ...cur,
-          [sourceKey]: cleanVal
+          [sourceKey]: cleanVal,
+          ...(shouldClearOtherLocation ? { otherSourceLocation: "" } : {}),
         }
       };
     });
+    if (sourceKey === "otherSource") {
+      setLocationErrors((prev) => {
+        if (!prev[variantId]) return prev;
+        const next = { ...prev };
+        delete next[variantId];
+        return next;
+      });
+    }
     triggerAutosave();
+  }
+
+  function updateOtherSourceLocation(variantId, otherSourceLocation) {
+    setFields((prev) => {
+      const cur = prev[variantId] || emptyArrivalField();
+      return {
+        ...prev,
+        [variantId]: {
+          ...cur,
+          otherSourceLocation,
+        }
+      };
+    });
+    setLocationErrors((prev) => {
+      if (!prev[variantId]) return prev;
+      const next = { ...prev };
+      delete next[variantId];
+      return next;
+    });
+    triggerAutosave();
+  }
+
+  function validateMissingOtherLocations() {
+    const missing = [];
+    const nextErrors = {};
+    for (const cat of PRICE_CATEGORIES) {
+      for (const com of getAllCommodities(cat)) {
+        for (const v of getVariants(com)) {
+          const f = fields[v.id];
+          if (!f) continue;
+          const otherVal = parseFloat(f.otherSource) || 0;
+          const loc = (f.otherSourceLocation || "").trim();
+          if (otherVal > 0 && !loc) {
+            missing.push({ variantId: v.id, label: `${com.name}${v.name ? ` (${v.name})` : ""}` });
+            nextErrors[v.id] = "Select a source location.";
+          }
+        }
+      }
+    }
+    setLocationErrors(nextErrors);
+    return missing;
   }
 
   function updateUom(variantId, uom) {
@@ -1386,21 +1589,46 @@ export default function DFTCArrivalInput() {
    * at runtime, and the catalogue rows that belong to this commodity.
    */
   function getVariants(com) {
-    const rendered = [...com.variants, ...customVariants[com.id] ?? []];
-    const identities = new Set(rendered.map((v) => variantIdentity(com.name, v.name)));
-    const fromCatalog = catalogRowsRef.current
-      .filter((row) => row.commodityId === com.id)
-      // The row this user added at runtime carries a different id but the same
-      // variety: it must not show up twice.
-      .filter((row) => !identities.has(variantIdentity(row.commodityName, row.variantName)))
-      .map((row) => ({ id: row.variantId, name: row.variantName }));
-    return [...rendered, ...fromCatalog];
+    const raw = [...(com.variants || []), ...(customVariants[com.id] ?? [])];
+    const seen = new Set();
+    const named = [];
+    let regularRow = null;
+
+    for (const v of raw) {
+      const idKey = variantIdentity(com.name, isRegularVariantName(v.name) ? "Regular" : v.name);
+      if (seen.has(idKey)) continue;
+      seen.add(idKey);
+      if (isRegularVariantName(v.name)) {
+        if (!regularRow) regularRow = { ...v, name: "Regular" };
+      } else {
+        named.push(v);
+      }
+    }
+
+    for (const row of catalogRowsRef.current) {
+      if (row.commodityId !== com.id) continue;
+      const vName = isRegularVariantName(row.variantName) ? "Regular" : row.variantName;
+      const idKey = variantIdentity(row.commodityName, vName);
+      if (seen.has(idKey)) continue;
+      seen.add(idKey);
+      if (isRegularVariantName(vName)) {
+        if (!regularRow) regularRow = { id: row.variantId, name: "Regular" };
+      } else {
+        named.push({ id: row.variantId, name: vName });
+      }
+    }
+
+    if (!regularRow) {
+      regularRow = { id: `${com.id}-regular`, name: "Regular" };
+    }
+    return [regularRow, ...named];
   }
 
   function commitVariant(commodityId) {
     const trimmed = variantInput.trim();
-    if (!trimmed) {
+    if (!trimmed || isRegularVariantName(trimmed)) {
       setAddingVariant(null);
+      setVariantInput("");
       return;
     }
     const newId = `custom-var-${commodityId}-${Date.now()}`;
@@ -1459,8 +1687,9 @@ export default function DFTCArrivalInput() {
     registerCommodity({
       name,
       category: cat?.name,
-      variety: variantName === "Base" ? null : variantName,
+      variety: isRegularVariantName(variantName) ? null : variantName,
       unit_of_measure: uom,
+      arrival_only: isRegularVariantName(variantName),
     }).catch(() => { });
     return null;
   }
@@ -1482,15 +1711,15 @@ export default function DFTCArrivalInput() {
     const baseName = COMMODITY_NAME_OVERRIDES[com?.name] ?? com?.name ?? "";
     const baseKey = nameSlug(baseName);
     const variantName = v?.name;
-    const isBaseOrRegular = !variantName || variantName === "Base" || variantName === "Regular";
+    const isBaseOrRegular = isRegularVariantName(variantName);
     const variantKey = !isBaseOrRegular
       ? `${baseKey}-${nameSlug(variantName)}`
-      : baseKey;
+      : `${baseKey}::${REGULAR_CATALOG_SUFFIX}`;
     if (map) {
-      const found = map.get(variantKey) ?? map.get(baseKey);
+      const found = map.get(variantKey);
       if (found) return found;
     }
-    return com?.id ?? null;
+    return null;
   }
 
   async function registerCommodity(body) {
@@ -1500,8 +1729,12 @@ export default function DFTCArrivalInput() {
         const baseName = COMMODITY_NAME_OVERRIDES[registered.name] ?? registered.name;
         const baseKey = nameSlug(baseName);
         const map = catalogRef.current || new Map();
-        map.set(baseKey, map.get(baseKey) ?? registered.id);
-        if (registered.variety) map.set(`${baseKey}-${nameSlug(registered.variety)}`, registered.id);
+        if (registered.variety) {
+          map.set(`${baseKey}-${nameSlug(registered.variety)}`, registered.id);
+        } else {
+          map.set(`${baseKey}::${REGULAR_CATALOG_SUFFIX}`, registered.id);
+          map.set(baseKey, registered.id);
+        }
         catalogRef.current = map;
         catalogItemsRef.current = [
           ...catalogItemsRef.current.filter((item) => item.id !== registered.id),
@@ -1591,6 +1824,7 @@ export default function DFTCArrivalInput() {
             uom: f.uom || "kg",
             farmVal,
             otherVal,
+            otherSourceLocation: (f.otherSourceLocation || "").trim(),
             combined: farmVal + otherVal
           });
         });
@@ -1641,6 +1875,15 @@ export default function DFTCArrivalInput() {
       return;
     }
 
+    const missingLocations = validateMissingOtherLocations();
+    if (missingLocations.length > 0) {
+      setSaveError(
+        `Select an Other Sources location for: ${missingLocations.slice(0, 3).map((m) => m.label).join(", ")}${missingLocations.length > 3 ? ` (+${missingLocations.length - 3} more)` : ""}.`
+      );
+      setIsSaving(false);
+      return;
+    }
+
     try {
       for (let tIdx = 0; tIdx < tabsWithRecords.length; tIdx++) {
         const tab = tabsWithRecords[tIdx];
@@ -1656,8 +1899,10 @@ export default function DFTCArrivalInput() {
               const baseName = COMMODITY_NAME_OVERRIDES?.[com.name] ?? com.name;
               const baseKey = nameSlug(baseName);
               const variantName = v.name;
-              const isBaseOrRegular = !variantName || variantName === "Base" || variantName === "Regular";
-              const variantKey = !isBaseOrRegular ? `${baseKey}-${nameSlug(variantName)}` : baseKey;
+              const isBaseOrRegular = isRegularVariantName(variantName);
+              const variantKey = !isBaseOrRegular
+                ? `${baseKey}-${nameSlug(variantName)}`
+                : `${baseKey}::${REGULAR_CATALOG_SUFFIX}`;
               const variantKnown = !!(catalogRef.current && catalogRef.current.has(variantKey));
 
               let commodity_id = resolveCommodityId(com, v);
@@ -1667,23 +1912,26 @@ export default function DFTCArrivalInput() {
                   name: baseName,
                   category: cat.name,
                   variety: !isBaseOrRegular ? v.name : null,
-                  unit_of_measure: f.uom || "kg"
+                  unit_of_measure: f.uom || "kg",
+                  arrival_only: isBaseOrRegular,
                 });
                 if (registered?.id) {
                   commodity_id = registered.id;
                   try {
                     if (catalogRef.current) {
-                      if (!catalogRef.current.has(baseKey)) {
+                      catalogRef.current.set(variantKey, registered.id);
+                      if (isBaseOrRegular) {
                         catalogRef.current.set(baseKey, registered.id);
                       }
-                      catalogRef.current.set(variantKey, registered.id);
                     }
                   } catch { /* ignore */ }
                 }
               }
 
               if (!commodity_id) {
-                commodity_id = catalogRef.current?.get(baseKey) ?? com.id;
+                commodity_id = isBaseOrRegular
+                  ? catalogRef.current?.get(`${baseKey}::${REGULAR_CATALOG_SUFFIX}`) ?? com.id
+                  : com.id;
               }
 
               const farmVal = parseFloat(f.farmSource);
@@ -1693,10 +1941,11 @@ export default function DFTCArrivalInput() {
               if (commodity_id) {
                 records.push({
                   commodity_id,
-                  variety: v.name,
+                  variety: !isBaseOrRegular ? v.name : null,
                   uom: f.uom || "kg",
                   farm_source_volume_kg: !isNaN(farmVal) && farmVal > 0 ? farmVal : null,
                   other_source_volume_kg: !isNaN(otherVal) && otherVal > 0 ? otherVal : null,
+                  origin_province: !isNaN(otherVal) && otherVal > 0 ? (f.otherSourceLocation || "").trim() || null : null,
                   reported_combined_volume_kg: combinedVal > 0 ? Number(combinedVal.toFixed(2)) : null,
                   observation_status: "Reported value"
                 });
@@ -2057,7 +2306,17 @@ export default function DFTCArrivalInput() {
                                 {displayFarmPct}
                               </td>
                               <td style={{ background: "#ffffff", border: reviewFilter === "other" ? "2px solid #166534" : EXCEL_BORDER, padding: "4px 8px", textAlign: "right", fontWeight: r.otherVal > 0 ? "bold" : "normal", opacity: isOtherActive ? 1 : 0.35 }}>
-                                {displayOtherVal}
+                                <div>{displayOtherVal}</div>
+                                {isOtherActive && r.otherVal > 0 && r.otherSourceLocation && (
+                                  <div style={{ fontSize: 10.5, fontWeight: "normal", color: "#4b5563", lineHeight: 1.2 }}>
+                                    {r.otherSourceLocation}
+                                  </div>
+                                )}
+                                {isOtherActive && r.otherVal > 0 && !r.otherSourceLocation && (
+                                  <div style={{ fontSize: 10.5, fontWeight: 500, color: "#dc2626", lineHeight: 1.2 }}>
+                                    Location required
+                                  </div>
+                                )}
                               </td>
                               <td style={{ background: "#ffffff", border: reviewFilter === "other" ? "2px solid #166534" : EXCEL_BORDER, padding: "4px 8px", textAlign: "right", fontSize: 11, color: "#333", opacity: isOtherActive ? 1 : 0.35 }}>
                                 {displayOtherPct}
@@ -2178,6 +2437,14 @@ export default function DFTCArrivalInput() {
                   setSaveError("Only an Acting Section Head or Division Chief can review and save manual encoded data.");
                   return;
                 }
+                const missingLocations = validateMissingOtherLocations();
+                if (missingLocations.length > 0) {
+                  setSaveError(
+                    `Select an Other Sources location for: ${missingLocations.slice(0, 3).map((m) => m.label).join(", ")}${missingLocations.length > 3 ? ` (+${missingLocations.length - 3} more)` : ""}.`
+                  );
+                  return;
+                }
+                setSaveError("");
                 setConfirmOpen(true);
               }}
               disabled={totalEnteredCount === 0 || isSaving || Boolean(reportingDateError) || !canSave}
@@ -2302,74 +2569,42 @@ export default function DFTCArrivalInput() {
             </button>
           </div>
         </div>
-        <p className="text-[12px] text-[var(--hw-neutral-600)] pl-7 sm:pl-8 leading-snug">
-          Record commodity arrival volumes dropped at DFTC ({effectivePeriodInfo.label})
-        </p>
-      </div>
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 pl-7 sm:pl-8">
+          <p className="text-[12px] text-[var(--hw-neutral-600)] leading-snug">
+            Record commodity arrival volumes dropped at Davao Food Terminal Complex (DFTC)
+          </p>
 
-      {/* Tab Navigation for Arrival Market + Editable Date Picker */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pt-1 mb-4">
-        {/* Arrival Market Tabs */}
-        <div className="flex-1 min-w-0 grid grid-cols-1 sm:flex rounded-lg border border-[var(--hw-neutral-200)] overflow-hidden bg-white shadow-[var(--shadow-xs)]">
-          {ARRIVAL_MARKET_TABS.map((tab) => {
-            const active = activeTabId === tab.id;
-            const count = getTabCount(tab.id);
-            return (
+          {/* Editable Date Picker (Acting Section Head: any past/today date; others: today only) */}
+          <div className="flex items-center gap-1.5 bg-white px-2.5 py-1.5 rounded-lg border border-[var(--hw-neutral-200)] shadow-[var(--shadow-xs)] self-start sm:self-auto shrink-0">
+            <Calendar className="w-4 h-4 text-[var(--hw-neutral-500)] shrink-0" />
+            <label htmlFor="arrival-date-picker" className="text-[12px] font-medium text-[var(--hw-neutral-700)] shrink-0">
+              Date:
+            </label>
+            <input
+              id="arrival-date-picker"
+              type="date"
+              min={canSave ? undefined : localToday()}
+              max={localToday()}
+              value={selectedDate}
+              disabled={!canSave}
+              onChange={(e) => handleDateChange(e.target.value)}
+              onBlur={(e) => {
+                if (e.target.value > localToday()) {
+                  handleDateChange(localToday());
+                }
+              }}
+              className={`w-[118px] sm:w-auto text-[12px] sm:text-[13px] font-medium text-[var(--hw-neutral-900)] bg-transparent border-0 focus:outline-none ${canSave ? "cursor-pointer" : "cursor-default"}`}
+            />
+            {canSave && selectedDate !== localToday() && (
               <button
-                key={tab.id}
                 type="button"
-                onClick={() => setActiveTabId(tab.id)}
-                className={`flex-1 min-w-0 py-2 sm:py-2.5 px-2 sm:px-4 text-[12px] sm:text-[13px] leading-tight font-medium transition-colors text-center cursor-pointer flex items-center justify-center gap-1.5 last:border-r-0 border-r border-[var(--hw-neutral-200)] ${
-                  active
-                    ? "bg-[var(--hw-green-700)] text-white font-semibold"
-                    : "text-[var(--hw-neutral-800)] hover:bg-[var(--hw-neutral-50)]"
-                }`}
+                onClick={() => handleDateChange(localToday())}
+                className="text-[11px] font-semibold text-[var(--hw-green-700)] hover:underline ml-1 cursor-pointer whitespace-nowrap"
               >
-                <span className="sm:truncate">{tab.label}</span>
-                {count > 0 && (
-                  <span
-                    className={`text-[10px] font-bold px-1.5 py-0.5 rounded-full leading-tight shrink-0 ${
-                      active ? "bg-white/25 text-white" : "bg-emerald-100 text-emerald-800"
-                    }`}
-                  >
-                    {count}
-                  </span>
-                )}
+                Today
               </button>
-            );
-          })}
-        </div>
-
-        {/* Editable Date Picker (Acting Section Head: any past/today date; others: today only) */}
-        <div className="flex items-center gap-1.5 bg-white px-2.5 py-1.5 rounded-lg border border-[var(--hw-neutral-200)] shadow-[var(--shadow-xs)] self-end lg:self-auto">
-          <Calendar className="w-4 h-4 text-[var(--hw-neutral-500)] shrink-0" />
-          <label htmlFor="arrival-date-picker" className="text-[12px] font-medium text-[var(--hw-neutral-700)] shrink-0">
-            Date:
-          </label>
-          <input
-            id="arrival-date-picker"
-            type="date"
-            min={canSave ? undefined : localToday()}
-            max={localToday()}
-            value={selectedDate}
-            disabled={!canSave}
-            onChange={(e) => handleDateChange(e.target.value)}
-            onBlur={(e) => {
-              if (e.target.value > localToday()) {
-                handleDateChange(localToday());
-              }
-            }}
-            className={`w-[118px] sm:w-auto text-[12px] sm:text-[13px] font-medium text-[var(--hw-neutral-900)] bg-transparent border-0 focus:outline-none ${canSave ? "cursor-pointer" : "cursor-default"}`}
-          />
-          {canSave && selectedDate !== localToday() && (
-            <button
-              type="button"
-              onClick={() => handleDateChange(localToday())}
-              className="text-[11px] font-semibold text-[var(--hw-green-700)] hover:underline ml-1 cursor-pointer whitespace-nowrap"
-            >
-              Today
-            </button>
-          )}
+            )}
+          </div>
         </div>
       </div>
 
@@ -2555,12 +2790,12 @@ export default function DFTCArrivalInput() {
                             <div key={v.id}>
                               {/* Desktop Grid */}
                               <div
-                                className={`hidden md:grid gap-3 items-center px-4 py-2 border-b border-[var(--hw-neutral-50)] hover:bg-[var(--hw-neutral-50)] transition-colors ${
+                                className={`hidden md:grid gap-3 items-start px-4 py-2.5 border-b border-[var(--hw-neutral-50)] hover:bg-[var(--hw-neutral-50)] transition-colors ${
                                   hasValue(f) ? "bg-[var(--hw-green-50)]/20" : ""
                                 }`}
                                 style={{ gridTemplateColumns: "1fr 90px 130px 130px 120px" }}
                               >
-                                <div className="pl-6 flex items-center gap-2 min-w-0">
+                                <div className="pl-6 flex items-center gap-2 min-w-0 pt-1.5">
                                   <span className="text-[12px] text-[var(--hw-neutral-800)] truncate">
                                     {v.name}
                                   </span>
@@ -2592,8 +2827,8 @@ export default function DFTCArrivalInput() {
                                   />
                                 </div>
 
-                                {/* Other Sources Input */}
-                                <div className="flex items-center justify-end">
+                                {/* Other Sources Input + Source Location */}
+                                <div className="flex flex-col items-end gap-1.5 min-w-0">
                                   <input
                                     type="number"
                                     min="0"
@@ -2606,10 +2841,27 @@ export default function DFTCArrivalInput() {
                                     placeholder="0"
                                     className="w-full max-w-[120px] px-2.5 py-1 text-right rounded-lg border border-[var(--hw-neutral-200)] bg-white text-[12px] text-[var(--hw-neutral-900)] focus:outline-none focus:border-[var(--hw-green-700)]"
                                   />
+                                  <SearchableLocationSelect
+                                    id={`desktop-loc-${v.id}`}
+                                    value={f.otherSourceLocation || ""}
+                                    options={arrivalLocations}
+                                    disabled={!((parseFloat(f.otherSource) || 0) > 0)}
+                                    isOpen={openLocationDropdownId === `desktop-${v.id}`}
+                                    onOpenChange={(nextOpen) =>
+                                      setOpenLocationDropdownId(nextOpen ? `desktop-${v.id}` : null)
+                                    }
+                                    onChange={(loc) => updateOtherSourceLocation(v.id, loc)}
+                                    onRequestAddLocation={(prefill) =>
+                                      setAddLocationModal({ variantId: v.id, initialName: prefill || "" })
+                                    }
+                                    error={locationErrors[v.id] || ""}
+                                    ariaLabel={`${v.name} Other Sources location`}
+                                    className="w-full max-w-[120px]"
+                                  />
                                 </div>
 
                                 {/* Combined Total Display */}
-                                <div className="text-right">
+                                <div className="text-right pt-1.5">
                                   <span className="text-[12px] font-bold text-[var(--hw-neutral-900)]">
                                     {combined > 0 ? `${fmtKg(combined)} ${uom}` : ""}
                                   </span>
@@ -2623,7 +2875,17 @@ export default function DFTCArrivalInput() {
                                   f={f}
                                   onUpdateFarm={(val) => updateVolume(v.id, "farmSource", val)}
                                   onUpdateOther={(val) => updateVolume(v.id, "otherSource", val)}
+                                  onUpdateOtherLocation={(loc) => updateOtherSourceLocation(v.id, loc)}
                                   onUpdateUom={(u) => updateUom(v.id, u)}
+                                  locations={arrivalLocations}
+                                  isLocationOpen={openLocationDropdownId === `mobile-${v.id}`}
+                                  onLocationOpenChange={(nextOpen) =>
+                                    setOpenLocationDropdownId(nextOpen ? `mobile-${v.id}` : null)
+                                  }
+                                  onRequestAddLocation={(prefill) =>
+                                    setAddLocationModal({ variantId: v.id, initialName: prefill || "" })
+                                  }
+                                  locationError={locationErrors[v.id] || ""}
                                 />
                               </div>
                             </div>
@@ -2722,6 +2984,21 @@ export default function DFTCArrivalInput() {
         <AddCommodityModal
           onClose={() => setAddCommodityOpen(false)}
           onAdd={handleAddCommodity}
+        />
+      )}
+
+      {addLocationModal && (
+        <AddLocationModal
+          initialName={addLocationModal.initialName}
+          existingLocations={arrivalLocations}
+          onClose={() => setAddLocationModal(null)}
+          onAdd={async (newLocName) => {
+            const created = await createArrivalLocation(newLocName);
+            const resolvedName = created?.name || newLocName;
+            if (addLocationModal.variantId) {
+              updateOtherSourceLocation(addLocationModal.variantId, resolvedName);
+            }
+          }}
         />
       )}
 

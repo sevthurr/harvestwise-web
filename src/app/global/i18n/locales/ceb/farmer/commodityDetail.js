@@ -37,5 +37,16 @@ export const commodityDetail = {
   volatility_reason_drop: "Hinungdan sa kalit nga pag-ubos: {reason}",
   volatility_reason_rise: "Hinungdan sa kalit nga pagsaka: {reason}",
   volatility_reason_change: "Hinungdan sa kalit nga pagbag-o: {reason}",
-  sudden_movement: "Gitala nga kalit nga lihok sa presyo"
+  sudden_movement: "Gitala nga kalit nga lihok sa presyo",
+  date_range: "Sakop sa petsa",
+  last_7_days: "Last 7 ka adlaw",
+  last_14_days: "Last 14 ka adlaw",
+  last_21_days: "Last 21 ka adlaw",
+  last_28_days: "Last 28 ka adlaw",
+  records_count: "mga rekord",
+  load_more_records: "Magpakita og dugang nga rekord",
+  records_offline_unavailable: "Wala pa ma-save sa imong device ang mga rekord sa presyo para sa tanang klase niining palengke.",
+  records_load_failed: "Dili ma-load ang bag-ong mga rekord sa presyo. Susiha ang imong koneksyon ug sulayi pag-usab.",
+  no_records_for_period: "Walay magamit nga rekord sa presyo sa miaging {days} ka adlaw.",
+  try_longer_range: "Sulayi pagpili og mas taas nga sakop sa petsa."
 };

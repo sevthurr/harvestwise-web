@@ -38,7 +38,7 @@ export const about = {
       title: "Kasamtangang Sakop sa mga Tanom",
       p1: "Sa pagkakaron, ang HarvestWise nakatutok sa piniling high-priority vegetable commodities sama sa:",
       list: "Ampalaya, Atsal, Carrots, Chinese Pechay, Kalabasa, Kamatis, Lettuce, Pipino, Repolyo, ug Talong.",
-      p2: "Ang available nga variety magdepende sa commodity records nga gi-configure sa sistema."
+      p2: "Ang available nga klase magdepende sa commodity records nga gi-configure sa sistema."
     },
     tech_data: {
       title: "Teknolohiya ug Datos",
