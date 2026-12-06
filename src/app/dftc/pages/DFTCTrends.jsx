@@ -1,6 +1,6 @@
-import { useState, useMemo, useRef, useEffect } from "react";
+import { useState, useMemo, useRef, useEffect, lazy, Suspense } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { ChevronDown, Search, X, Leaf, Info, AlertCircle, BarChart3, TrendingUp, TrendingDown, PieChart as PieChartIcon } from "lucide-react";
+import { ChevronDown, Search, X, Leaf, Info, AlertCircle, BarChart3, TrendingUp, TrendingDown, PieChart as PieChartIcon, MapPin, FileText } from "lucide-react";
 import {
   COMMODITY_CATEGORIES,
   getCategoryFor,
@@ -21,7 +21,16 @@ import * as analyticsApi from "../../../services/api/analyticsApi";
 import * as pricesApi from "../../../services/api/pricesApi";
 import * as dftcApi from "../../../services/api/dftcApi";
 import { apiGet, parseResponse } from "../../global/api";
-import { getClassificationTextColor } from "./dftcClassificationColors";
+import { Popover, PopoverContent, PopoverTrigger } from "../../global/components/ui/popover";
+import {
+  buildArrivalVarietyOptions,
+  collectRecordedOtherSourceLocations,
+  computeArrivalVolumeChangesByDate,
+  filterArrivalRecordsByMonths,
+  normalizeOtherSourceLocations,
+} from "./dftcTrendsArrivalData";
+import { DFTCTrendReportModal } from "../components/DFTCTrendReportModal";
+const DFTCTrendReportPreview = lazy(() => import("../components/DFTCTrendReportPreview"));
 import SeasonalProductionTrends from "./DFTCSeasonalProductionTrends";
 import { manilaTodayParts, parseManilaDate } from "../../global/utils/apiTransforms";
 import {
@@ -56,6 +65,15 @@ const HW_GREEN_SHADES = [
   "#86EFAC",
   "#052E16"
 ];
+
+function formatCompactKg(v) {
+  if (v == null || isNaN(v)) return "—";
+  const num = Number(v);
+  return num.toLocaleString("en-US", {
+    minimumFractionDigits: 0,
+    maximumFractionDigits: 2,
+  });
+}
 
 function formatVol(v) {
   if (v == null || isNaN(v)) return "—";
@@ -1055,10 +1073,10 @@ function DFTCTrends() {
       const params = new URLSearchParams(window.location.search);
       const rawComm = params.get("commodity");
       if (rawComm && params.get("tab") !== "arrival") {
-        return resolveCommodityParam(rawComm) || "Kamatis";
+        return resolveCommodityParam(rawComm) || "Ampalaya";
       }
     }
-    return "Kamatis";
+    return "Ampalaya";
   });
   const [pVariety, setPVariety] = useState(() => {
     if (typeof window !== "undefined" && window.location) {
@@ -1097,6 +1115,7 @@ function DFTCTrends() {
   const [pCustomFrom, setPCustomFrom] = useState("");
   const [pCustomTo, setPCustomTo] = useState("");
   const [fHorizon, setFHorizon] = useState(7);
+  const [pTableDays, setPTableDays] = useState(7);
   const [pPage, setPPage] = useState(1);
   const [pShowAll, setPShowAll] = useState(false);
 
@@ -1106,30 +1125,34 @@ function DFTCTrends() {
       const params = new URLSearchParams(window.location.search);
       const rawComm = params.get("commodity");
       if (rawComm && params.get("tab") === "arrival") {
-        return resolveCommodityParam(rawComm) || "Carrots";
+        return resolveCommodityParam(rawComm) || "Ampalaya";
       }
     }
-    return "Carrots";
+    return "Ampalaya";
   });
   const [aVolumeType, setAVolumeType] = useState("Combined Total");
   const [aDatePreset, setADatePreset] = useState("all");
   const [aCustomFrom, setACustomFrom] = useState("");
   const [aCustomTo, setACustomTo] = useState("");
   const [aYear, setAYear] = useState(Number(manilaTodayParts().year));
+  const [aVariety, setAVariety] = useState("__ALL__");
+  const [aTableMonths, setATableMonths] = useState(3);
   const [aPage, setAPage] = useState(1);
   const [aShowAll, setAShowAll] = useState(false);
   const [showVolumeTypeInfo, setShowVolumeTypeInfo] = useState(false);
-  const [sCommodity, setSCommodity] = useState("Kamatis");
+  const [sCommodity, setSCommodity] = useState("Ampalaya");
+  const [trendReportModalOpen, setTrendReportModalOpen] = useState(false);
+  const [trendReportPreviewConfig, setTrendReportPreviewConfig] = useState(null);
 
   useEffect(() => {
     setPPage(1);
     setPShowAll(false);
-  }, [pCommodity, pVariety, pMarket, pPriceType, pDatePreset, pCustomFrom, pCustomTo]);
+  }, [pCommodity, pVariety, pMarket, pPriceType, pTableDays]);
 
   useEffect(() => {
     setAPage(1);
     setAShowAll(false);
-  }, [aCommodity, aVolumeType, aDatePreset, aCustomFrom, aCustomTo, aYear]);
+  }, [aCommodity, aVariety, aTableMonths]);
 
   // Live Price Queries — catalog commodity_id + persisted forecast.points
   const apiBacked = useMemo(() => isApiBackedPriceSeries(pMarket, pPriceType), [pMarket, pPriceType]);
@@ -1239,9 +1262,25 @@ function DFTCTrends() {
     staleTime: DFTC_DAILY_TRENDS_STALE_TIME,
   });
 
+  const { data: priceRecordsData, isLoading: isPriceRecordsLoading } = useQuery({
+    queryKey: ["dftc-trends-price-records", trendDateKey, pCommodityId, pPriceTypeKey, pTableDays],
+    queryFn: () =>
+      pricesApi.getPriceRecords(pCommodityId, {
+        price_type: pPriceTypeKey,
+        days: pTableDays,
+      }),
+    enabled: Boolean(pCommodityId) && apiBacked,
+    placeholderData: (prev) => prev,
+    staleTime: DFTC_DAILY_TRENDS_STALE_TIME,
+  });
+
   const isPricesLoading =
     isCatalogLoading ||
     (Boolean(pCommodityId) && apiBacked && isPriceDetailLoading && !priceDetailData);
+
+  const isRecentPriceRecordsLoading =
+    isCatalogLoading ||
+    (Boolean(pCommodityId) && apiBacked && isPriceRecordsLoading && !priceRecordsData && !priceDetailData);
 
   const varietyDetails = useMemo(() => {
     if (!priceDetailData) return [];
@@ -1306,45 +1345,60 @@ function DFTCTrends() {
   }, [varietyDetails, pDatePreset, pCustomFrom, pCustomTo, seriesKey, fHorizon]);
 
   const pTableRows = useMemo(() => {
-    const rows = buildTableRows(
+    const manilaParts = manilaTodayParts();
+    const todayIso = `${manilaParts.year}-${manilaParts.month}-${manilaParts.day}`;
+    const todayDate = parseManilaDate(todayIso);
+    const cutoffDate = todayDate ? new Date(todayDate) : null;
+    if (cutoffDate) {
+      cutoffDate.setDate(cutoffDate.getDate() - (pTableDays - 1));
+    }
+    const cutoffIso = cutoffDate
+      ? `${cutoffDate.getFullYear()}-${String(cutoffDate.getMonth() + 1).padStart(2, "0")}-${String(cutoffDate.getDate()).padStart(2, "0")}`
+      : null;
+
+    if (Array.isArray(priceRecordsData)) {
+      return priceRecordsData
+        .map((row) => {
+          const dStr = String(row.price_date || "").slice(0, 10);
+          const price = row.prevail_price != null ? Number(row.prevail_price) : null;
+          if (!dStr || price == null || Number.isNaN(price)) return null;
+          if (cutoffIso && (dStr < cutoffIso || dStr > todayIso)) return null;
+          return {
+            date: dStr,
+            uom: row.uom || priceDetailData?.unit_of_measure || "kg",
+            price,
+            change: row.change ?? null,
+            change_pct: row.change_pct ?? null,
+            encoded_by: row.encoded_by || row.recorded_by || null,
+          };
+        })
+        .filter(Boolean)
+        .sort((a, b) => b.date.localeCompare(a.date));
+    }
+
+    const fallbackRows = buildTableRows(
       varietyDetails,
       pCommodity,
-      pDatePreset,
-      pCustomFrom,
-      pCustomTo
+      `${pTableDays}d`,
+      "",
+      ""
     );
-    const varietyLabel =
-      selectedVarietyValue ||
-      priceDetailData?.variety ||
-      selectedCatalogPair?.variety ||
-      "—";
-    return rows.map((row) => ({
-      date: row.date,
-      commodity: pCommodity,
-      variety: varietyLabel,
-      category: getCommodityCategory(pCommodity),
-      market: pMarket,
-      price_type: pPriceType,
-      uom: priceDetailData?.unit_of_measure || "kg",
-      price: row.price,
-      change: row.change,
-      change_pct: row.change_pct,
-      volatility_reason: row.volatility_reason,
-      volatility_notes: row.volatility_notes,
-      is_volatility_flagged: row.is_volatility_flagged,
-      encoded_by: row.encoded_by,
-      last_updated_by: row.last_updated_by,
-    }));
+    return fallbackRows
+      .filter((row) => !cutoffIso || (row.date >= cutoffIso && row.date <= todayIso))
+      .map((row) => ({
+        date: row.date,
+        uom: priceDetailData?.unit_of_measure || "kg",
+        price: row.price,
+        change: row.change,
+        change_pct: row.change_pct,
+        encoded_by: row.encoded_by,
+      }));
   }, [
+    priceRecordsData,
     varietyDetails,
     pCommodity,
-    pDatePreset,
-    pCustomFrom,
-    pCustomTo,
+    pTableDays,
     priceDetailData,
-    selectedCatalogPair,
-    pMarket,
-    pPriceType,
   ]);
 
   const pTotalPages = Math.max(1, Math.ceil(pTableRows.length / PAGE_SIZE));
@@ -1387,24 +1441,51 @@ function DFTCTrends() {
     }
   }, [priceCatalogPairs, pCommodity]);
 
-  const aCommodityId = useMemo(() => {
-    const target = normalizeCommodityLabel(aCommodity);
-    const row = (commodityCatalog?.items || []).find(
-      (item) => normalizeCommodityLabel(item?.name) === target
-    );
-    // No catalog row — the endpoint resolves an exact commodity name too.
-    return row?.id || aCommodity;
-  }, [commodityCatalog, aCommodity]);
+  const aVarietyMeta = useMemo(
+    () => buildArrivalVarietyOptions(commodityCatalog?.items, aCommodity),
+    [commodityCatalog, aCommodity]
+  );
+
+  useEffect(() => {
+    if (isCommodityCatalogLoading) return;
+    const valid = aVarietyMeta.options.some((o) => o.value === aVariety);
+    if (!valid) {
+      setAVariety(aVarietyMeta.defaultValue);
+    }
+  }, [isCommodityCatalogLoading, aVarietyMeta, aVariety]);
+
+  const selectedArrivalVariety = useMemo(
+    () =>
+      aVarietyMeta.options.find((o) => o.value === aVariety) ||
+      aVarietyMeta.options[0],
+    [aVarietyMeta, aVariety]
+  );
+
+  const aCommodityId = selectedArrivalVariety?.commodityId || null;
+  const aAggregateVarieties = Boolean(selectedArrivalVariety?.aggregateVarieties);
+  const aStrictVariety = Boolean(selectedArrivalVariety?.strictVariety);
+  const aVarietyTitleSuffix = selectedArrivalVariety?.varietyLabel
+    ? ` - ${selectedArrivalVariety.varietyLabel}`
+    : "";
 
   const {
     data: arrivalQueryData,
     isLoading: isArrivalLoading,
     isError: isArrivalError,
   } = useQuery({
-    queryKey: ["dftc-trends-arrivals", trendDateKey, aCommodityId],
+    queryKey: [
+      "dftc-trends-arrivals",
+      trendDateKey,
+      aCommodity,
+      selectedArrivalVariety?.value || "__ALL__",
+      aCommodityId,
+      aAggregateVarieties,
+      aStrictVariety,
+    ],
     queryFn: () =>
       analyticsApi.getArrivalPressure(aCommodityId, null, null, {
-        aggregateVarieties: true,
+        aggregateVarieties: aAggregateVarieties,
+        strictVariety: aStrictVariety,
       }),
     enabled:
       activeTab === "arrival" &&
@@ -1423,26 +1504,32 @@ function DFTCTrends() {
   // chart and year selector need. Without this the tab silently shows the
   // window's fallback (most-recent records) under any year the window does not
   // cover — e.g. selecting 2026 when 2026 has no data renders 2025 figures.
+  const activeArrivalData = aCommodityId ? arrivalQueryData : null;
   const rawArrivalRecords = useMemo(() => {
-    return Array.isArray(arrivalQueryData?.history_records)
-      ? arrivalQueryData.history_records
-      : Array.isArray(arrivalQueryData?.records)
-        ? arrivalQueryData.records
+    if (!aCommodityId) return [];
+    return Array.isArray(activeArrivalData?.history_records)
+      ? activeArrivalData.history_records
+      : Array.isArray(activeArrivalData?.records)
+        ? activeArrivalData.records
         : [];
-  }, [arrivalQueryData]);
+  }, [activeArrivalData, aCommodityId]);
+
+  const currentManilaYear = Number(manilaTodayParts().year);
 
   const arrivalYears = useMemo(() => {
-    return [...new Set(rawArrivalRecords.map((record) => {
+    const years = new Set([currentManilaYear]);
+    for (const record of rawArrivalRecords) {
       const year = Number.parseInt(String(record.arrival_date || record.date || "").slice(0, 4), 10);
-      return Number.isFinite(year) ? year : null;
-    }).filter((year) => year != null))].sort((a, b) => b - a);
-  }, [rawArrivalRecords]);
+      if (Number.isFinite(year)) years.add(year);
+    }
+    return [...years].sort((a, b) => b - a);
+  }, [rawArrivalRecords, currentManilaYear]);
 
   useEffect(() => {
-    if (arrivalYears.length > 0 && !arrivalYears.includes(aYear)) {
-      setAYear(arrivalYears[0]);
+    if (aYear !== "all" && arrivalYears.length > 0 && !arrivalYears.includes(aYear)) {
+      setAYear(currentManilaYear);
     }
-  }, [arrivalYears, aYear]);
+  }, [arrivalYears, aYear, currentManilaYear]);
 
   const filteredArrivalRecords = useMemo(() => {
     let startDate = null;
@@ -1458,7 +1545,7 @@ function DFTCTrends() {
     return rawArrivalRecords.filter((record) => {
       const recordDate = parseManilaDate(String(record.arrival_date || "").slice(0, 10));
       if (!recordDate) return false;
-      if (!startDate && !endDate && aYear != null && recordDate.getFullYear() !== aYear) {
+      if (!startDate && !endDate && aYear !== "all" && aYear != null && recordDate.getFullYear() !== aYear) {
         return false;
       }
       return (!startDate || recordDate >= startDate) && (!endDate || recordDate <= endDate);
@@ -1496,21 +1583,28 @@ function DFTCTrends() {
       });
   }, [filteredArrivalRecords, aVolumeType, aCommodity]);
 
-  const aSourcesBreakdown = useMemo(() => {
-    const recordTotals = filteredArrivalRecords.reduce(
+  const aSourcesTotals = useMemo(() => {
+    return filteredArrivalRecords.reduce(
       (totals, record) => ({
         farm: totals.farm + Number(record.farm_source_volume_kg || 0),
         other: totals.other + Number(record.other_source_volume_kg || 0),
+        hasAnySource:
+          totals.hasAnySource ||
+          record.farm_source_volume_kg != null ||
+          record.other_source_volume_kg != null,
       }),
-      { farm: 0, other: 0 }
+      { farm: 0, other: 0, hasAnySource: false }
     );
-    const hasRecordSourceData = recordTotals.farm > 0 || recordTotals.other > 0;
-    const totalFarm = hasRecordSourceData
-      ? recordTotals.farm
-      : Number(arrivalQueryData?.source_breakdown?.farm_source_volume_kg || 0);
-    const totalOther = hasRecordSourceData
-      ? recordTotals.other
-      : Number(arrivalQueryData?.source_breakdown?.other_source_volume_kg || 0);
+  }, [filteredArrivalRecords]);
+
+  const aRecordedLocations = useMemo(
+    () => collectRecordedOtherSourceLocations(filteredArrivalRecords),
+    [filteredArrivalRecords]
+  );
+
+  const aSourcesBreakdown = useMemo(() => {
+    const totalFarm = aSourcesTotals.farm;
+    const totalOther = aSourcesTotals.other;
     const combined = totalFarm + totalOther;
     if (combined === 0) return [];
     const farmPct = Math.round((totalFarm / combined) * 100);
@@ -1519,13 +1613,13 @@ function DFTCTrends() {
       { name: "Farm Source", value: farmPct, volumeKg: totalFarm, color: "#15803d" },
       { name: "Other Sources", value: otherPct, volumeKg: totalOther, color: "#f59e0b" }
     ];
-  }, [arrivalQueryData, filteredArrivalRecords]);
+  }, [aSourcesTotals]);
 
   const aVarietySummaries = useMemo(() => {
     if (!rawArrivalRecords.length) return [];
-    const farm = arrivalQueryData?.source_breakdown?.farm_source_volume_kg ?? null;
-    const other = arrivalQueryData?.source_breakdown?.other_source_volume_kg ?? null;
-    const combined = arrivalQueryData?.current_arrival_kg ?? null;
+    const farm = activeArrivalData?.source_breakdown?.farm_source_volume_kg ?? null;
+    const other = activeArrivalData?.source_breakdown?.other_source_volume_kg ?? null;
+    const combined = activeArrivalData?.current_arrival_kg ?? null;
     return [{
       variety: aCommodity,
       farm,
@@ -1533,44 +1627,71 @@ function DFTCTrends() {
       combined,
       records: rawArrivalRecords.length
     }];
-  }, [arrivalQueryData, aCommodity]);
+  }, [activeArrivalData, rawArrivalRecords.length, aCommodity]);
+
+  const aVolumeChangesByDate = useMemo(
+    () => computeArrivalVolumeChangesByDate(rawArrivalRecords),
+    [rawArrivalRecords]
+  );
+
+  const aTableRecords = useMemo(() => {
+    const mp = manilaTodayParts();
+    const todayIso = `${mp.year}-${mp.month}-${mp.day}`;
+    return filterArrivalRecordsByMonths(rawArrivalRecords, aTableMonths, todayIso);
+  }, [rawArrivalRecords, aTableMonths]);
 
   const aTableRows = useMemo(() => {
-    return filteredArrivalRecords.map((r) => {
-      const dStr = r.arrival_date || r.date;
-      const dObj = parseManilaDate(dStr);
-      const dateLabel = !dObj
-        ? dStr
-        : dObj.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "Asia/Manila" });
-      const farm = r.farm_source_volume_kg ?? null;
-      const other = r.other_source_volume_kg ?? null;
-      const combined = r.volume_kg ?? (farm != null || other != null ? (farm || 0) + (other || 0) : null);
-      const computed = (farm || 0) + (other || 0);
-      const inconsistent = r.volume_kg != null && farm != null && other != null && r.volume_kg !== computed;
+    return aTableRecords
+      .map((r) => {
+        const dStr = String(r.arrival_date || r.date || "").slice(0, 10);
+        const dObj = parseManilaDate(dStr);
+        const dateLabel = !dObj
+          ? dStr
+          : dObj.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "Asia/Manila" });
+        const farm = r.farm_source_volume_kg ?? null;
+        const other = r.other_source_volume_kg ?? null;
+        const combined = r.volume_kg ?? (farm != null || other != null ? (farm || 0) + (other || 0) : null);
+        const computed = (farm || 0) + (other || 0);
+        const inconsistent = r.volume_kg != null && farm != null && other != null && r.volume_kg !== computed;
 
-      const dateAddedStr = r.recorded_at || r.recordedAt || r.date_added;
-      const dateAddedObj = dateAddedStr ? parseManilaDate(dateAddedStr) : null;
-      const dateAddedLabel = dateAddedObj
-        ? dateAddedObj.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "Asia/Manila" })
-        : (dateAddedStr ? String(dateAddedStr).slice(0, 10) : "—");
+        const dateAddedStr = r.recorded_at || r.recordedAt || r.date_added;
+        const dateAddedObj = dateAddedStr ? parseManilaDate(dateAddedStr) : null;
+        const dateAddedLabel = dateAddedObj
+          ? dateAddedObj.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "Asia/Manila" })
+          : (dateAddedStr ? String(dateAddedStr).slice(0, 10) : "—");
 
-      const entryMethod = r.submission_method || (r.source === "DFTC Arrival Volume" ? "File Upload" : r.source || "—");
+        const otherSourceLocations = normalizeOtherSourceLocations(r);
+        const changeMeta = aVolumeChangesByDate.get(dStr) || {
+          status: "unavailable",
+          volumeChange: null,
+          volumeChangePct: null,
+          isPrevZero: false,
+          currentDate: dStr,
+          currentLabel: dateLabel,
+          currentCombined: combined,
+          previousDate: null,
+          previousLabel: null,
+          previousCombined: null,
+          comparisonLabel: null,
+          unavailableReason: "No comparable previous reporting period available.",
+        };
 
-      return {
-        date: dateLabel,
-        rawDate: dStr,
-        variety: r.variety || "—",
-        farm,
-        other,
-        combined,
-        dateAdded: dateAddedLabel,
-        entryMethod,
-        inconsistent,
-        encoded_by: r.encoded_by || r.recorded_by || r.saved_by,
-        last_updated_by: r.last_updated_by || r.updated_by
-      };
-    });
-  }, [filteredArrivalRecords]);
+        return {
+          date: dateLabel,
+          rawDate: dStr,
+          farm,
+          other,
+          otherSourceLocations,
+          combined,
+          volumeChangeMeta: changeMeta,
+          dateAdded: dateAddedLabel,
+          inconsistent,
+          encoded_by: r.encoded_by || r.recorded_by || null,
+          unit: r.unit || "kg",
+        };
+      })
+      .sort((a, b) => b.rawDate.localeCompare(a.rawDate));
+  }, [aTableRecords, aVolumeChangesByDate]);
 
   const aTotalPages = Math.max(1, Math.ceil(aTableRows.length / PAGE_SIZE));
   const aPageRows = aTableRows.slice((aPage - 1) * PAGE_SIZE, aPage * PAGE_SIZE);
@@ -2010,21 +2131,48 @@ function DFTCTrends() {
         market={pMarket}
         priceType={pPriceType}
         priceTypeKey={pPriceTypeKey}
+        allowAnnual
       />
 
       {/* 4. Recent Price Records Table */}
 
       <div className="space-y-2.5 sm:space-y-3">
-        <h3 className="text-[13.5px] sm:text-[14px] font-bold text-[var(--hw-neutral-900)]">Recent Price Records</h3>
-        {isPricesLoading ? (
-          <TableSkeleton cols={8} rows={5} />
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+          <h3 className="text-[13.5px] sm:text-[14px] font-bold text-[var(--hw-neutral-900)] min-w-0 leading-snug break-words">
+            {selectedVarietyValue
+              ? `Recent Price Records of ${pCommodity} - ${selectedVarietyValue}`
+              : `Recent Price Records of ${pCommodity}`}
+          </h3>
+          <div className="flex items-center gap-1 self-start sm:self-auto shrink-0">
+            {[7, 30, 90].map((d) => {
+              const isActive = pTableDays === d;
+              return (
+                <button
+                  key={d}
+                  type="button"
+                  onClick={() => setPTableDays(d)}
+                  aria-pressed={isActive}
+                  className={`px-2.5 py-1 rounded-md text-[12px] transition-colors cursor-pointer whitespace-nowrap ${
+                    isActive
+                      ? "bg-neutral-100 text-neutral-900 font-semibold"
+                      : "text-neutral-500 hover:text-neutral-900 hover:bg-neutral-50 font-normal"
+                  }`}
+                >
+                  Last {d} Days
+                </button>
+              );
+            })}
+          </div>
+        </div>
+        {isRecentPriceRecordsLoading ? (
+          <TableSkeleton cols={5} rows={5} />
         ) : (
           <div className={`${cardCls} overflow-hidden`}>
             <div className="overflow-x-auto [scrollbar-width:thin] touch-pan-x">
-              <table className="w-full min-w-[620px] text-[12px]">
+              <table className="w-full min-w-[460px] text-[12px]">
                 <thead>
                   <tr className="border-b border-[var(--hw-neutral-200)] bg-[var(--hw-neutral-50)]">
-                    {["Date", "Commodity", "Variety", "Category", "Market", "Price Type", "UOM", "Price", "Change", "Encoded By", "Volatility Reason"].map((h) => (
+                    {["Date", "UOM", "Price", "Change", "Encoded By"].map((h) => (
                       <th key={h} className="px-3 sm:px-4 py-2.5 sm:py-3 text-left font-bold text-[var(--hw-neutral-700)] uppercase tracking-wider whitespace-nowrap">
                         {h}
                       </th>
@@ -2034,24 +2182,19 @@ function DFTCTrends() {
                 <tbody className="divide-y divide-[var(--hw-neutral-100)]">
                   {pPageRows.length === 0 ? (
                     <tr>
-                      <td colSpan={11} className="px-4 py-12 text-center text-[13px] text-[var(--hw-neutral-500)]">
-                        No price records for the selected filters.
+                      <td colSpan={5} className="px-4 py-12 text-center text-[13px] text-[var(--hw-neutral-500)]">
+                        No price records found in the last {pTableDays} days for the selected filters.
                       </td>
                     </tr>
                   ) : (
                     pPageRows.map((row, i) => (
                       <tr key={i}>
                         <td className="px-3 sm:px-4 py-2.5 sm:py-3 text-[var(--hw-neutral-800)] whitespace-nowrap font-medium">{row.date}</td>
-                        <td className="px-3 sm:px-4 py-2.5 sm:py-3 text-[var(--hw-neutral-900)] font-semibold whitespace-nowrap">{pCommodity}</td>
-                        <td className="px-3 sm:px-4 py-2.5 sm:py-3 text-[var(--hw-neutral-700)] whitespace-nowrap">{row.variety || "—"}</td>
-                        <td className="px-3 sm:px-4 py-2.5 sm:py-3 text-[var(--hw-neutral-600)] whitespace-nowrap">{getCommodityCategory(pCommodity)}</td>
-                        <td className="px-3 sm:px-4 py-2.5 sm:py-3 text-[var(--hw-neutral-700)] whitespace-nowrap">{pMarket}</td>
-                        <td className="px-3 sm:px-4 py-2.5 sm:py-3 text-[var(--hw-neutral-700)] whitespace-nowrap">{pPriceType}</td>
-                        <td className="px-3 sm:px-4 py-2.5 sm:py-3 text-[var(--hw-neutral-600)] whitespace-nowrap">kg</td>
-                        <td className="px-3 sm:px-4 py-2.5 sm:py-3 font-bold text-[var(--hw-neutral-900)] whitespace-nowrap">
+                        <td className="px-3 sm:px-4 py-2.5 sm:py-3 text-[var(--hw-neutral-600)] whitespace-nowrap">{row.uom || "kg"}</td>
+                        <td className="px-3 sm:px-4 py-2.5 sm:py-3 font-bold text-[var(--hw-neutral-900)] whitespace-nowrap tabular-nums">
                           {row.price != null ? `₱${row.price.toFixed(2)}` : "—"}
                         </td>
-                        <td className="px-3 sm:px-4 py-2.5 sm:py-3 whitespace-nowrap text-[12px]">
+                        <td className="px-3 sm:px-4 py-2.5 sm:py-3 whitespace-nowrap text-[12px] tabular-nums">
                           {row.change_pct != null || row.change != null ? (
                             <span className={`font-semibold ${
                               (row.change != null ? row.change > 0 : row.change_pct > 0)
@@ -2077,17 +2220,8 @@ function DFTCTrends() {
                             <span className="text-neutral-400">—</span>
                           )}
                         </td>
-                        <td className="px-3 sm:px-4 py-2.5 sm:py-3 whitespace-nowrap text-[12px] text-[var(--hw-neutral-800)]">
+                        <td className="px-3 sm:px-4 py-2.5 sm:py-3 text-[12px] text-[var(--hw-neutral-800)] min-w-[130px] max-w-[220px] whitespace-normal break-words leading-snug">
                           {row.encoded_by || "—"}
-                        </td>
-                        <td className="px-3 sm:px-4 py-2.5 sm:py-3 whitespace-nowrap text-[12px]">
-                          {row.volatility_reason ? (
-                            <span className="inline-flex items-center gap-1 font-medium text-amber-900 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-full text-[11px]" title={row.volatility_notes || undefined}>
-                              ⚠ {row.volatility_reason}
-                            </span>
-                          ) : (
-                            <span className="text-neutral-400">—</span>
-                          )}
                         </td>
                       </tr>
                     ))
@@ -2114,12 +2248,39 @@ function DFTCTrends() {
       {/* 1. Filters */}
       <div className={`${cardCls} p-3 sm:p-4 md:p-5`}>
         <h2 className="text-[11px] sm:text-[12px] font-bold text-[var(--hw-neutral-800)] uppercase tracking-wider mb-2 sm:mb-2.5">Filters</h2>
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 sm:gap-3 lg:gap-4">
-          <div className="col-span-2 sm:col-span-1">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2 sm:gap-3 lg:gap-4">
+          <div className="min-w-0">
             <label className={labelCls}>Commodity</label>
-            <SearchableCombobox categories={arrivalCommodityCategories} value={aCommodity} onChange={setACommodity} />
+            <SearchableCombobox
+              categories={arrivalCommodityCategories}
+              value={aCommodity}
+              onChange={(nextName) => {
+                setACommodity(nextName);
+                const nextMeta = buildArrivalVarietyOptions(commodityCatalog?.items, nextName);
+                setAVariety(nextMeta.defaultValue);
+              }}
+            />
           </div>
-          <div className="col-span-1">
+          <div className="min-w-0">
+            <label htmlFor="arrival-variety" className={labelCls}>Variety</label>
+            <div className="relative">
+              <select
+                id="arrival-variety"
+                aria-label="Variety"
+                value={selectedArrivalVariety?.value || aVarietyMeta.defaultValue}
+                onChange={(e) => setAVariety(e.target.value)}
+                className={selectCls + " appearance-none pr-8 cursor-pointer"}
+              >
+                {aVarietyMeta.options.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+              <ChevronDown size={13} className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--hw-neutral-500)] pointer-events-none" />
+            </div>
+          </div>
+          <div className="min-w-0">
             <label className="flex items-center gap-1 text-[11px] sm:text-[12px] font-semibold text-[var(--hw-neutral-700)] mb-1">
               <span className="truncate">Arrival Type</span>
               <div className="relative inline-block shrink-0">
@@ -2174,13 +2335,11 @@ function DFTCTrends() {
               <select
                 id="arrival-year"
                 value={aYear}
-                onChange={(e) => setAYear(Number(e.target.value))}
+                onChange={(e) => setAYear(e.target.value === "all" ? "all" : Number(e.target.value))}
                 className={selectCls + " appearance-none pr-9 cursor-pointer"}
               >
                 <option value="all">All years</option>
-                {(() => {
-                  return arrivalYears.length > 0 ? arrivalYears : [Number(manilaTodayParts().year)];
-                })().map((y) => (
+                {arrivalYears.map((y) => (
                   <option key={y} value={y}>{y}</option>
                 ))}
               </select>
@@ -2196,26 +2355,6 @@ function DFTCTrends() {
         </div>
       )}
 
-      {/* Arrival Pressure Classification Banner (Farmer View Basis style, above charts) */}
-      {arrivalQueryData?.classification && (
-        <div className="flex items-start sm:items-center justify-between gap-3 px-3.5 py-3 sm:px-4 sm:py-3.5 rounded-xl border border-[var(--hw-neutral-200)] bg-white shadow-[var(--shadow-xs)]">
-          <div className="flex items-start sm:items-center gap-3">
-            <BarChart3 className="w-5 h-5 text-[var(--hw-green-700)] flex-shrink-0 mt-0.5 sm:mt-0" />
-            <div>
-              <p className="text-[11px] sm:text-[12px] font-bold text-black uppercase tracking-wider">
-                Arrival Pressure Classification
-              </p>
-              <div className={`mt-0.5 text-[15px] sm:text-base font-bold ${getClassificationTextColor(arrivalQueryData.classification)}`}>
-                {arrivalQueryData.classification}
-                {arrivalQueryData.data_is_stale && (
-                  <span className="ml-2 text-[11px] sm:text-xs font-medium text-amber-700">(Historical data)</span>
-                )}
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
       {/* 2. Visualizations with integrated summary cards */}
       {isArrivalLoading ? (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 sm:gap-6 items-stretch">
@@ -2228,8 +2367,8 @@ function DFTCTrends() {
           <div className={`${cardCls} p-3.5 sm:p-5 md:p-6 lg:p-8 flex flex-col justify-between space-y-3`}>
             <div>
               <h3 className="text-[14px] sm:text-[15px] font-bold text-[var(--hw-neutral-900)] mb-0.5">Arrival Volume Trend</h3>
-              <p className="text-[11.5px] sm:text-[12px] text-[var(--hw-neutral-500)] mb-3 sm:mb-4">
-                {aCommodity} · {aVolumeType} · {aPeriodLabel} · kg
+              <p className="text-[11.5px] sm:text-[12px] text-[var(--hw-neutral-500)] mb-3 sm:mb-4 break-words">
+                {aCommodity}{selectedArrivalVariety?.varietyLabel ? ` (${selectedArrivalVariety.varietyLabel})` : ""} · {aVolumeType} · {aPeriodLabel} · kg
               </p>
             </div>
 
@@ -2240,7 +2379,7 @@ function DFTCTrends() {
                 </div>
                 <p className="text-[13px] sm:text-[14px] font-semibold text-[var(--hw-neutral-800)]">No arrival volume data available</p>
                 <p className="text-[11.5px] sm:text-[12px] text-[var(--hw-neutral-500)] max-w-xs mt-1">
-                  {arrivalQueryData?.message || `No arrival-volume records for ${aCommodity} within the selected date range.`}
+                  {activeArrivalData?.message || `No arrival-volume records for ${aCommodity}${aVarietyTitleSuffix} within the selected date range.`}
                 </p>
               </div>
             ) : (
@@ -2250,7 +2389,7 @@ function DFTCTrends() {
                 varietyKeys={aVarietyKeys}
                 sourceType={aVolumeType}
                 height={isMobile ? 250 : 300}
-                quartileThresholds={arrivalQueryData?.quartile_thresholds}
+                quartileThresholds={activeArrivalData?.quartile_thresholds}
               />
             )}
 
@@ -2261,8 +2400,8 @@ function DFTCTrends() {
                   Latest Arrival Volume
                 </p>
                 <p className="text-[13px] sm:text-[14px] md:text-[15px] font-bold text-black leading-tight">
-                  {arrivalQueryData?.current_arrival_kg != null
-                    ? `${Number(arrivalQueryData.current_arrival_kg).toLocaleString("en-US", { maximumFractionDigits: 1 })} kg`
+                  {activeArrivalData?.current_arrival_kg != null
+                    ? `${Number(activeArrivalData.current_arrival_kg).toLocaleString("en-US", { maximumFractionDigits: 1 })} kg`
                     : "—"}
                 </p>
               </div>
@@ -2271,8 +2410,8 @@ function DFTCTrends() {
                   Historical Average Arrival
                 </p>
                 <p className="text-[13px] sm:text-[14px] md:text-[15px] font-bold text-black leading-tight">
-                  {arrivalQueryData?.average_arrival_kg != null
-                    ? `${Number(arrivalQueryData.average_arrival_kg).toLocaleString("en-US", { maximumFractionDigits: 2 })} kg`
+                  {activeArrivalData?.average_arrival_kg != null
+                    ? `${Number(activeArrivalData.average_arrival_kg).toLocaleString("en-US", { maximumFractionDigits: 2 })} kg`
                     : "—"}
                 </p>
               </div>
@@ -2302,25 +2441,37 @@ function DFTCTrends() {
             </div>
 
             {/* In-card summary stat tiles (Farmer View Basis style) */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 sm:gap-2.5 pt-3 border-t border-[var(--hw-neutral-100)] mt-auto">
-              <div className="flex sm:flex-col items-center sm:items-start justify-between rounded-xl bg-[var(--hw-neutral-50)] px-3 py-2.5 sm:p-3 border border-[var(--hw-neutral-100)]">
-                <p className="text-[12px] sm:text-[11px] font-semibold uppercase tracking-tight text-black leading-tight">
-                  Arrival Farm Total
-                </p>
-                <p className="text-[13px] sm:text-[14px] md:text-[15px] font-bold text-[var(--hw-green-700)] leading-tight">
-                  {arrivalQueryData?.source_breakdown?.farm_source_volume_kg != null
-                    ? `${Number(arrivalQueryData.source_breakdown.farm_source_volume_kg).toLocaleString("en-US", { maximumFractionDigits: 1 })} kg`
-                    : "—"}
-                </p>
+            <div className="space-y-2.5 pt-3 border-t border-[var(--hw-neutral-100)] mt-auto">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 sm:gap-2.5">
+                <div className="flex sm:flex-col items-center sm:items-start justify-between rounded-xl bg-[var(--hw-neutral-50)] px-3 py-2.5 sm:p-3 border border-[var(--hw-neutral-100)]">
+                  <p className="text-[12px] sm:text-[11px] font-semibold uppercase tracking-tight text-black leading-tight">
+                    Arrival Farm Total
+                  </p>
+                  <p className="text-[13px] sm:text-[14px] md:text-[15px] font-bold text-[var(--hw-green-700)] leading-tight">
+                    {aSourcesTotals.hasAnySource
+                      ? `${Number(aSourcesTotals.farm).toLocaleString("en-US", { maximumFractionDigits: 1 })} kg`
+                      : "—"}
+                  </p>
+                </div>
+                <div className="flex sm:flex-col items-center sm:items-start justify-between rounded-xl bg-[var(--hw-neutral-50)] px-3 py-2.5 sm:p-3 border border-[var(--hw-neutral-100)]">
+                  <p className="text-[12px] sm:text-[11px] font-semibold uppercase tracking-tight text-black leading-tight">
+                    Arrival Other Total
+                  </p>
+                  <p className="text-[13px] sm:text-[14px] md:text-[15px] font-bold text-amber-700 leading-tight">
+                    {aSourcesTotals.hasAnySource
+                      ? `${Number(aSourcesTotals.other).toLocaleString("en-US", { maximumFractionDigits: 1 })} kg`
+                      : "—"}
+                  </p>
+                </div>
               </div>
-              <div className="flex sm:flex-col items-center sm:items-start justify-between rounded-xl bg-[var(--hw-neutral-50)] px-3 py-2.5 sm:p-3 border border-[var(--hw-neutral-100)]">
-                <p className="text-[12px] sm:text-[11px] font-semibold uppercase tracking-tight text-black leading-tight">
-                  Arrival Other Total
+              <div className="rounded-xl bg-[var(--hw-neutral-50)] px-3 py-2.5 border border-[var(--hw-neutral-100)]">
+                <p className="text-[11px] font-semibold uppercase tracking-tight text-black leading-tight mb-1">
+                  Recorded Other Sources Locations
                 </p>
-                <p className="text-[13px] sm:text-[14px] md:text-[15px] font-bold text-amber-700 leading-tight">
-                  {arrivalQueryData?.source_breakdown?.other_source_volume_kg != null
-                    ? `${Number(arrivalQueryData.source_breakdown.other_source_volume_kg).toLocaleString("en-US", { maximumFractionDigits: 1 })} kg`
-                    : "—"}
+                <p className="text-[12px] text-[var(--hw-neutral-700)] whitespace-normal break-words leading-snug">
+                  {aRecordedLocations.length > 0
+                    ? aRecordedLocations.join(", ")
+                    : "No recorded locations"}
                 </p>
               </div>
             </div>
@@ -2330,16 +2481,40 @@ function DFTCTrends() {
 
       {/* 4. Recent Arrival Volume Records Table */}
       <div className="space-y-2.5 sm:space-y-3">
-        <h3 className="text-[13px] sm:text-[14px] font-bold text-[var(--hw-neutral-900)]">Recent Arrival Volume Records</h3>
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+          <h3 className="text-[13px] sm:text-[14px] font-bold text-[var(--hw-neutral-900)] min-w-0 leading-snug break-words">
+            {`Recent Arrival Volume Records for ${aCommodity}${aVarietyTitleSuffix}`}
+          </h3>
+          <div className="flex items-center gap-1 self-start sm:self-auto shrink-0">
+            {[3, 6, 12].map((m) => {
+              const isActive = aTableMonths === m;
+              return (
+                <button
+                  key={m}
+                  type="button"
+                  onClick={() => setATableMonths(m)}
+                  aria-pressed={isActive}
+                  className={`px-2.5 py-1 rounded-md text-[12px] transition-colors cursor-pointer whitespace-nowrap ${
+                    isActive
+                      ? "bg-neutral-100 text-neutral-900 font-semibold"
+                      : "text-neutral-500 hover:text-neutral-900 hover:bg-neutral-50 font-normal"
+                  }`}
+                >
+                  Last {m} Months
+                </button>
+              );
+            })}
+          </div>
+        </div>
         {isArrivalLoading ? (
           <TableSkeleton cols={8} rows={5} />
         ) : (
           <div className={`${cardCls} overflow-hidden`}>
             <div className="overflow-x-auto [scrollbar-width:thin] touch-pan-x">
-              <table className="w-full min-w-[680px] text-[12px]">
+              <table className="w-full min-w-[700px] text-[12px]">
                 <thead>
                   <tr className="border-b border-[var(--hw-neutral-200)] bg-[var(--hw-neutral-50)]">
-                    {["Date", "Commodity", "Variety", "Farm Source", "Other Source", "Combined Total", "Date Added", "Encoded By", "Unit"].map((h) => (
+                    {["Date", "Farm Source", "Other Sources", "Combined Total", "Volume Change", "Date Added", "Encoded By", "Unit"].map((h) => (
                       <th key={h} className="px-3 sm:px-4 py-2.5 sm:py-3 text-left font-bold text-[var(--hw-neutral-700)] uppercase tracking-wider whitespace-nowrap">
                         {h}
                       </th>
@@ -2349,42 +2524,176 @@ function DFTCTrends() {
                 <tbody className="divide-y divide-[var(--hw-neutral-100)]">
                   {aPageRows.length === 0 ? (
                     <tr>
-                      <td colSpan={9} className="px-4 py-10 sm:py-12 text-center text-[12px] sm:text-[13px] text-[var(--hw-neutral-500)]">
-                        No arrival-volume records for the selected commodity and date range.
+                      <td colSpan={8} className="px-4 py-10 sm:py-12 text-center text-[12px] sm:text-[13px] text-[var(--hw-neutral-500)]">
+                        No arrival-volume records found in the last {aTableMonths} months for {aCommodity}{aVarietyTitleSuffix}.
                       </td>
                     </tr>
                   ) : (
-                    aPageRows.map((row, i) => (
-                      <tr key={i}>
-                        <td className="px-3 sm:px-4 py-2.5 sm:py-3 text-[var(--hw-neutral-800)] whitespace-nowrap font-medium">{row.date}</td>
-                        <td className="px-3 sm:px-4 py-2.5 sm:py-3 text-[var(--hw-neutral-900)] font-semibold whitespace-nowrap">{aCommodity}</td>
-                        <td className="px-3 sm:px-4 py-2.5 sm:py-3 text-[var(--hw-neutral-700)] whitespace-nowrap">{row.variety || "—"}</td>
-                        <td className="px-3 sm:px-4 py-2.5 sm:py-3 text-[var(--hw-green-700)] font-medium whitespace-nowrap">{formatVol(row.farm)}</td>
-                        <td className="px-3 sm:px-4 py-2.5 sm:py-3 text-amber-700 font-medium whitespace-nowrap">{formatVol(row.other)}</td>
-                        <td className="px-3 sm:px-4 py-2.5 sm:py-3 whitespace-nowrap">
-                          <div className="flex items-center gap-1.5">
-                            <span className={`font-bold ${row.inconsistent ? "text-amber-700" : "text-[var(--hw-neutral-900)]"}`}>
-                              {formatVol(row.combined)}
-                            </span>
-                            {row.inconsistent && (
-                              <div className="relative inline-block group/tip">
-                                <AlertCircle size={14} className="text-amber-500 cursor-help" />
-                                <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-1.5 hidden group-hover/tip:block z-50 w-60 bg-[var(--hw-neutral-900)] text-white text-[11px] rounded-xl px-3 py-2 shadow-xl pointer-events-none">
-                                  Combined Total does not match Farm Source plus Other Source. Review the source record.
+                    aPageRows.map((row, i) => {
+                      const hasLocations =
+                        row.other != null &&
+                        Number(row.other) > 0 &&
+                        Array.isArray(row.otherSourceLocations) &&
+                        row.otherSourceLocations.length > 0;
+                      const vcMeta = row.volumeChangeMeta || {};
+                      const isComparable = vcMeta.status === "comparable";
+                      const isPrevZero = Boolean(vcMeta.isPrevZero);
+                      const pct = vcMeta.volumeChangePct;
+                      const deltaKg = vcMeta.volumeChange;
+
+                      return (
+                        <tr key={row.rawDate || i}>
+                          <td className="px-3 sm:px-4 py-2.5 sm:py-3 text-[var(--hw-neutral-800)] whitespace-nowrap font-medium">{row.date}</td>
+                          <td className="px-3 sm:px-4 py-2.5 sm:py-3 text-[var(--hw-green-700)] font-medium whitespace-nowrap tabular-nums">{formatVol(row.farm)}</td>
+                          <td className="px-3 sm:px-4 py-2.5 sm:py-3 text-amber-700 font-medium whitespace-nowrap tabular-nums">
+                            <div className="inline-flex items-center gap-1.5">
+                              <span>{formatVol(row.other)}</span>
+                              {hasLocations && (
+                                <Popover>
+                                  <PopoverTrigger asChild>
+                                    <button
+                                      type="button"
+                                      aria-label={`View Other Sources Locations for ${row.date}`}
+                                      className="h-6 w-6 inline-flex items-center justify-center rounded-md text-amber-700 hover:bg-amber-50 hover:text-amber-900 focus:outline-none focus:ring-2 focus:ring-amber-500 cursor-pointer transition-colors"
+                                    >
+                                      <MapPin className="w-3.5 h-3.5" />
+                                    </button>
+                                  </PopoverTrigger>
+                                  <PopoverContent
+                                    align="start"
+                                    sideOffset={6}
+                                    className="w-56 max-w-[calc(100vw-24px)] p-3 bg-white border border-[var(--hw-neutral-200)] rounded-xl shadow-lg"
+                                  >
+                                    <p className="text-[11px] font-bold uppercase tracking-wider text-[var(--hw-neutral-700)] pb-1.5 mb-1.5 border-b border-[var(--hw-neutral-100)]">
+                                      Other Sources Locations
+                                    </p>
+                                    <ul className="space-y-1 text-[12px] text-[var(--hw-neutral-800)] max-h-44 overflow-y-auto">
+                                      {row.otherSourceLocations.map((loc) => (
+                                        <li key={loc} className="leading-snug break-words">
+                                          {loc}
+                                        </li>
+                                      ))}
+                                    </ul>
+                                  </PopoverContent>
+                                </Popover>
+                              )}
+                            </div>
+                          </td>
+                          <td className="px-3 sm:px-4 py-2.5 sm:py-3 whitespace-nowrap tabular-nums">
+                            <div className="flex items-center gap-1.5">
+                              <span className={`font-bold ${row.inconsistent ? "text-amber-700" : "text-[var(--hw-neutral-900)]"}`}>
+                                {formatVol(row.combined)}
+                              </span>
+                              {row.inconsistent && (
+                                <div className="relative inline-block group/tip">
+                                  <AlertCircle size={14} className="text-amber-500 cursor-help" />
+                                  <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-1.5 hidden group-hover/tip:block z-50 w-60 bg-[var(--hw-neutral-900)] text-white text-[11px] rounded-xl px-3 py-2 shadow-xl pointer-events-none">
+                                    Combined Total does not match Farm Source plus Other Source. Review the source record.
+                                  </div>
                                 </div>
-                              </div>
-                            )}
-                          </div>
-                        </td>
-                        <td className="px-3 sm:px-4 py-2.5 sm:py-3 text-[var(--hw-neutral-700)] whitespace-nowrap">
-                          {row.dateAdded}
-                        </td>
-                        <td className="px-3 sm:px-4 py-2.5 sm:py-3 text-[var(--hw-neutral-700)] whitespace-nowrap">
-                          {row.encoded_by || "—"}
-                        </td>
-                        <td className="px-3 sm:px-4 py-2.5 sm:py-3 text-[var(--hw-neutral-600)] whitespace-nowrap">kg</td>
-                      </tr>
-                    ))
+                              )}
+                            </div>
+                          </td>
+                          <td className="px-3 sm:px-4 py-2.5 sm:py-3 whitespace-nowrap text-[12px] tabular-nums">
+                            <Popover>
+                              <PopoverTrigger asChild>
+                                <button
+                                  type="button"
+                                  aria-label={`View Volume Change details for ${row.date}`}
+                                  className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 -mx-1.5 text-[12px] leading-normal hover:bg-[var(--hw-neutral-100)] focus:outline-none focus:ring-2 focus:ring-[var(--hw-green-700)] cursor-pointer transition-colors"
+                                >
+                                  {isComparable ? (
+                                    isPrevZero ? (
+                                      <span className="font-semibold text-neutral-500">N/A</span>
+                                    ) : (
+                                      <span
+                                        className={`inline-flex items-center gap-1 font-semibold ${
+                                          pct > 0
+                                            ? "text-emerald-700"
+                                            : pct < 0
+                                              ? "text-rose-600"
+                                              : "text-neutral-600"
+                                        }`}
+                                      >
+                                        {pct > 0 && <TrendingUp className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />}
+                                        {pct < 0 && <TrendingDown className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />}
+                                        <span>
+                                          {pct > 0
+                                            ? `+${pct.toFixed(2)}%`
+                                            : pct < 0
+                                              ? `-${Math.abs(pct).toFixed(2)}%`
+                                              : "0.00%"}
+                                        </span>
+                                      </span>
+                                    )
+                                  ) : (
+                                    <span className="text-neutral-400 font-medium">—</span>
+                                  )}
+                                </button>
+                              </PopoverTrigger>
+                              <PopoverContent
+                                align="start"
+                                sideOffset={6}
+                                className="w-64 max-w-[calc(100vw-24px)] p-3 bg-white border border-[var(--hw-neutral-200)] rounded-xl shadow-lg text-[12px]"
+                              >
+                                <p className="text-[11px] font-bold uppercase tracking-wider text-[var(--hw-neutral-700)] pb-1.5 mb-2 border-b border-[var(--hw-neutral-100)]">
+                                  Volume Change Details
+                                </p>
+                                {isComparable ? (
+                                  <div className="space-y-1.5 text-[var(--hw-neutral-800)]">
+                                    <div className="flex items-center justify-between gap-2">
+                                      <span className="text-[var(--hw-neutral-500)]">Current ({vcMeta.currentLabel}):</span>
+                                      <span className="font-semibold tabular-nums">{formatCompactKg(vcMeta.currentCombined)} kg</span>
+                                    </div>
+                                    <div className="flex items-center justify-between gap-2">
+                                      <span className="text-[var(--hw-neutral-500)]">Previous ({vcMeta.previousLabel}):</span>
+                                      <span className="font-semibold tabular-nums">{formatCompactKg(vcMeta.previousCombined)} kg</span>
+                                    </div>
+                                    <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-[var(--hw-neutral-100)]">
+                                      <span className="text-[var(--hw-neutral-500)]">Absolute Change:</span>
+                                      <span className="font-semibold tabular-nums">
+                                        {deltaKg > 0 ? `+${formatCompactKg(deltaKg)} kg` : deltaKg < 0 ? `-${formatCompactKg(Math.abs(deltaKg))} kg` : "0 kg"}
+                                      </span>
+                                    </div>
+                                    <div className="flex items-center justify-between gap-2">
+                                      <span className="text-[var(--hw-neutral-500)]">Percentage Change:</span>
+                                      <span className="font-bold tabular-nums">
+                                        {isPrevZero
+                                          ? "N/A (previous was 0 kg)"
+                                          : pct > 0
+                                            ? `+${pct.toFixed(2)}%`
+                                            : pct < 0
+                                              ? `-${Math.abs(pct).toFixed(2)}%`
+                                              : "0.00%"}
+                                      </span>
+                                    </div>
+                                  </div>
+                                ) : (
+                                  <div className="space-y-1 text-[var(--hw-neutral-700)]">
+                                    <div className="flex items-center justify-between gap-2">
+                                      <span className="text-[var(--hw-neutral-500)]">Current ({vcMeta.currentLabel}):</span>
+                                      <span className="font-semibold tabular-nums">{formatCompactKg(vcMeta.currentCombined)} kg</span>
+                                    </div>
+                                    <p className="text-[11px] text-[var(--hw-neutral-500)] pt-1 border-t border-[var(--hw-neutral-100)] leading-snug">
+                                      {vcMeta.unavailableReason || "No comparable previous reporting period available."}
+                                    </p>
+                                  </div>
+                                )}
+                              </PopoverContent>
+                            </Popover>
+                          </td>
+                          <td className="px-3 sm:px-4 py-2.5 sm:py-3 text-[var(--hw-neutral-700)] whitespace-nowrap">
+                            {row.dateAdded}
+                          </td>
+                          <td className="px-3 sm:px-4 py-2.5 sm:py-3 text-[var(--hw-neutral-700)] min-w-[130px] max-w-[220px] whitespace-normal break-words leading-snug">
+                            {row.encoded_by || "—"}
+                          </td>
+                          <td className="px-3 sm:px-4 py-2.5 sm:py-3 text-[var(--hw-neutral-600)] whitespace-nowrap">
+                            {row.unit || "kg"}
+                          </td>
+                        </tr>
+                      );
+                    })
                   )}
                 </tbody>
               </table>
@@ -2407,6 +2716,16 @@ function DFTCTrends() {
           title="Market Trends"
           description="Explore price, arrival-volume, and seasonal-production trends at DFTC markets."
           className="mb-4 sm:mb-6"
+          action={
+            <button
+              type="button"
+              onClick={() => setTrendReportModalOpen(true)}
+              className="inline-flex items-center gap-2 h-9 px-3.5 rounded-xl bg-white text-[var(--hw-green-900)] hover:bg-[var(--hw-green-50)] text-[12.5px] sm:text-[13px] font-semibold shadow-sm border border-white/80 cursor-pointer transition-colors whitespace-nowrap"
+            >
+              <FileText className="w-4 h-4 shrink-0" />
+              <span>Generate Trend Report</span>
+            </button>
+          }
         />
         <div className={`${cardCls} mb-4 sm:mb-6 overflow-hidden`}>
           <TabNav tab={activeTab} onChange={handleTabChange} />
@@ -2423,6 +2742,46 @@ function DFTCTrends() {
                 onCommodityChange={setSCommodity}
               />
             )}
+
+        <DFTCTrendReportModal
+          open={trendReportModalOpen}
+          onClose={() => setTrendReportModalOpen(false)}
+          onPreview={(cfg) => {
+            setTrendReportModalOpen(false);
+            setTrendReportPreviewConfig(cfg);
+          }}
+          activeTab={activeTab}
+          initialCommodity={
+            activeTab === "price"
+              ? pCommodity
+              : activeTab === "arrival"
+                ? aCommodity
+                : sCommodity
+          }
+          initialPriceVariety={selectedVarietyValue}
+          initialMarket={pMarket}
+          initialPriceType={pPriceType}
+          initialArrivalVariety={selectedArrivalVariety?.value || "__ALL__"}
+          priceCatalogPairs={priceCatalogPairs}
+          commodityCatalogItems={commodityCatalog?.items || []}
+        />
+
+        {trendReportPreviewConfig && (
+          <Suspense
+            fallback={
+              <div className="fixed inset-0 z-50 bg-[var(--hw-neutral-50)] flex items-center justify-center">
+                <div className="text-[13px] font-medium text-[var(--hw-neutral-600)]">
+                  Loading report preview…
+                </div>
+              </div>
+            }
+          >
+            <DFTCTrendReportPreview
+              config={trendReportPreviewConfig}
+              onBack={() => setTrendReportPreviewConfig(null)}
+            />
+          </Suspense>
+        )}
 
         {/* ── Alert Commodities Modal ── */}
         {activeAlertModal && (

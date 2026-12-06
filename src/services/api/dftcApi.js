@@ -35,4 +35,22 @@ export async function rejectEditApprovalRequest(id, comment) {
   return parseResponse(await apiPost(`/dftc/edit-approval-requests/${id}/reject`, { comment }));
 }
 
-export const dftcApi = { getAuditLogs, recordActivity, getEditApprovalRequests, approveEditApprovalRequest, rejectEditApprovalRequest };
+export async function getMarketTrendReport(params = {}) {
+  const clean = {};
+  for (const [k, v] of Object.entries(params)) {
+    if (v !== undefined && v !== null && v !== "") {
+      clean[k] = String(v);
+    }
+  }
+  const qs = new URLSearchParams(clean).toString();
+  return parseResponse(await apiGet(`/dftc/reports/market-trends${qs ? `?${qs}` : ""}`));
+}
+
+export const dftcApi = {
+  getAuditLogs,
+  recordActivity,
+  getEditApprovalRequests,
+  approveEditApprovalRequest,
+  rejectEditApprovalRequest,
+  getMarketTrendReport,
+};

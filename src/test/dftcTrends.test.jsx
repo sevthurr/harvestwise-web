@@ -511,7 +511,7 @@ describe("DFTC Trends page prices API integration", () => {
     renderTrends(<DFTCTrends />);
     await waitFor(() => expect(screen.getByText("Forecast Midpoint")).toBeInTheDocument());
 
-    const priceFilter = await openCommodityCombobox("Kamatis");
+    const priceFilter = await openCommodityCombobox("Ampalaya");
     fireEvent.change(priceFilter.input, { target: { value: "Avocado" } });
     expect(await screen.findByText("No commodities found")).toBeInTheDocument();
     fireEvent.change(priceFilter.input, { target: { value: "Kamatis" } });
@@ -523,7 +523,7 @@ describe("DFTC Trends page prices API integration", () => {
     fireEvent.keyDown(priceFilter.input, { key: "Escape" });
 
     fireEvent.click(screen.getByRole("button", { name: /Arrival Volume Trends/ }));
-    const arrivalFilter = await openCommodityCombobox("Carrots");
+    const arrivalFilter = await openCommodityCombobox("Ampalaya");
     expect(arrivalFilter.dropdown()).toHaveClass("absolute");
     fireEvent.change(arrivalFilter.input, { target: { value: "Avocado" } });
     expect(within(arrivalFilter.dropdown()).getByText("No commodities found")).toBeInTheDocument();
@@ -534,7 +534,7 @@ describe("DFTC Trends page prices API integration", () => {
     vi.spyOn(pricesApi, "getPriceList").mockReturnValue(new Promise(() => {}));
     renderTrends(<DFTCTrends />);
 
-    const priceFilter = await openCommodityCombobox("Kamatis");
+    const priceFilter = await openCommodityCombobox("Ampalaya");
     fireEvent.change(priceFilter.input, { target: { value: "Avocado" } });
     expect(
       within(priceFilter.dropdown()).getByRole("button", { name: /Avocado/ })
@@ -558,7 +558,7 @@ describe("DFTC Trends page prices API integration", () => {
     const detailCalls = installApi();
     renderTrends(<DFTCTrends />);
     await waitFor(() => {
-      expect(detailCalls.some((call) => call.commodityId === "COM-KAM-DIAM")).toBe(true);
+      expect(detailCalls.some((call) => call.commodityId === "COM-AMP-GALAXY")).toBe(true);
     });
     expect(detailCalls[0].price_type).toBe("bangkerohan_retail");
     expect(detailCalls[0].horizon).toBe(7);
@@ -574,10 +574,10 @@ describe("DFTC Trends page prices API integration", () => {
     installApi();
     renderTrends(<DFTCTrends />);
     await waitFor(() => {
-      expect(screen.getByDisplayValue("Diamante Big")).toBeInTheDocument();
+      expect(screen.getByDisplayValue("Galaxy")).toBeInTheDocument();
     });
-    // Confirm no generic "No variety" option when commodity only has Diamante Big
-    const varietySelect = screen.getByDisplayValue("Diamante Big");
+    // Confirm no generic "No variety" option when commodity only has named varieties
+    const varietySelect = screen.getByDisplayValue("Galaxy");
     expect(varietySelect).toBeInTheDocument();
     expect(screen.queryByText("Walay klase")).not.toBeInTheDocument();
   });
@@ -587,14 +587,8 @@ describe("DFTC Trends page prices API integration", () => {
     renderTrends(<DFTCTrends />);
     await waitFor(() => expect(screen.getByText("Forecast Midpoint")).toBeInTheDocument());
 
-    const priceFilter = await openCommodityCombobox("Kamatis");
-    fireEvent.change(priceFilter.input, { target: { value: "Ampalaya" } });
-    fireEvent.click(
-      within(priceFilter.dropdown()).getByRole("button", { name: /Ampalaya/ })
-    );
-
     // "Milky Wave" is not a top-10 row of its own, but it belongs to the
-    // top-10 commodity Ampalaya, so it must be listed and selectable.
+    // default top-10 commodity Ampalaya, so it must be listed and selectable.
     const varietySelect = await screen.findByDisplayValue("Galaxy");
     expect(Array.from(varietySelect.options).map((o) => o.textContent)).toEqual([
       "Galaxy",
@@ -698,18 +692,18 @@ describe("DFTC Trends page prices API integration", () => {
 
     await waitFor(() => {
       expect(analyticsApi.getArrivalPressure).toHaveBeenCalledWith(
-        "COM-CAR",
+        "COM-AMP-GALAXY",
         null,
         null,
-        { aggregateVarieties: true }
+        { aggregateVarieties: true, strictVariety: false }
       );
     });
-    expect(await screen.findByText("Arrival Pressure Classification")).toBeInTheDocument();
-    expect(screen.getAllByText("High").length).toBeGreaterThan(0);
-    expect(screen.getByText("Historical Average Arrival")).toBeInTheDocument();
+    expect(await screen.findByText("Historical Average Arrival")).toBeInTheDocument();
+    expect(screen.queryByText("Arrival Pressure Classification")).not.toBeInTheDocument();
     expect(await screen.findByTestId("arrival-chart-dates")).toHaveTextContent(
       "Oct 2, 2026"
     );
+    expect(screen.getByLabelText("Year")).toHaveValue(String(new Date().getFullYear()));
   });
 
   it("does not offer a trend view filter", async () => {
@@ -727,7 +721,7 @@ describe("DFTC Trends page prices API integration", () => {
     renderTrends(<DFTCTrends />);
 
     fireEvent.click(screen.getByRole("button", { name: /Arrival Volume Trends/ }));
-    const arrivalFilter = await openCommodityCombobox("Carrots");
+    const arrivalFilter = await openCommodityCombobox("Ampalaya");
     fireEvent.change(arrivalFilter.input, { target: { value: "Saluyot" } });
     expect(within(arrivalFilter.dropdown()).getByText("No commodities found")).toBeInTheDocument();
     expect(analyticsApi.getArrivalPressure).not.toHaveBeenCalledWith(
@@ -746,7 +740,7 @@ describe("DFTC Trends page prices API integration", () => {
 
     await waitFor(() => {
       expect(analyticsApi.getHistoricalSeasonalProduction).toHaveBeenCalledWith(
-        "COM-KAM-DIAM",
+        "COM-AMP-GALAXY",
         expect.stringMatching(/^Q[1-4]$/)
       );
     });
@@ -767,14 +761,15 @@ describe("DFTC Trends page prices API integration", () => {
     installApi();
     renderTrends(<DFTCTrends />);
 
-    // Check heading and subtitle
-    expect(await screen.findByRole("heading", { name: "Commodities with Sudden Price Change" })).toBeInTheDocument();
+    // Check date filter buttons scoped to Sudden Price Change section
+    const suddenHeading = await screen.findByRole("heading", { name: "Commodities with Sudden Price Change" });
+    expect(suddenHeading).toBeInTheDocument();
     expect(screen.getByText("Recent significant price movements and documented field causes")).toBeInTheDocument();
 
-    // Check date filter buttons
-    expect(screen.getByRole("button", { name: "Last 7 Days" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Last 30 Days" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Last 90 Days" })).toBeInTheDocument();
+    const suddenHeaderRow = suddenHeading.closest("div")?.parentElement;
+    expect(within(suddenHeaderRow).getByRole("button", { name: "Last 7 Days" })).toBeInTheDocument();
+    expect(within(suddenHeaderRow).getByRole("button", { name: "Last 30 Days" })).toBeInTheDocument();
+    expect(within(suddenHeaderRow).getByRole("button", { name: "Last 90 Days" })).toBeInTheDocument();
 
     // Check table column headers
     expect(screen.getByRole("columnheader", { name: "Commodity" })).toBeInTheDocument();
@@ -914,5 +909,524 @@ describe("DFTC Trends Alert Commodities Modal", () => {
     });
   });
 });
+
+describe("DFTC Trends enhancements: Recent Price Records, Annual Avg & Arrival Volume Records", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    window.history.replaceState({}, "", "/dftc/trends");
+  });
+
+  function isoDaysAgo(days) {
+    const now = new Date();
+    const manila = new Date(
+      now.toLocaleString("en-US", { timeZone: "Asia/Manila" })
+    );
+    manila.setDate(manila.getDate() - days);
+    const y = manila.getFullYear();
+    const m = String(manila.getMonth() + 1).padStart(2, "0");
+    const d = String(manila.getDate()).padStart(2, "0");
+    return `${y}-${m}-${d}`;
+  }
+
+  function isoMonthsAgo(months, day = 15) {
+    const now = new Date();
+    const manila = new Date(
+      now.toLocaleString("en-US", { timeZone: "Asia/Manila" })
+    );
+    manila.setMonth(manila.getMonth() - months, day);
+    const y = manila.getFullYear();
+    const m = String(manila.getMonth() + 1).padStart(2, "0");
+    const d = String(manila.getDate()).padStart(2, "0");
+    return `${y}-${m}-${d}`;
+  }
+
+  function monthEndMonthsAgo(monthsAgo) {
+    const now = new Date();
+    const manila = new Date(
+      now.toLocaleString("en-US", { timeZone: "Asia/Manila" })
+    );
+    const y = manila.getFullYear();
+    const m = manila.getMonth() - monthsAgo; // 0-indexed target month
+    const end = new Date(y, m + 1, 0);
+    const yy = end.getFullYear();
+    const mm = String(end.getMonth() + 1).padStart(2, "0");
+    const dd = String(end.getDate()).padStart(2, "0");
+    return `${yy}-${mm}-${dd}`;
+  }
+
+  it("renders dynamic Recent Price Records title (with & without variety), 5 columns, actual UOM, boundary change, encoder names, 7/30/90d filtering, pagination reset & empty state", async () => {
+    vi.spyOn(pricesApi, "getPriceList").mockResolvedValue({
+      items: [
+        {
+          commodity_id: "COM-0001",
+          name: "Ampalaya",
+          category: "Lowland Vegetables",
+          variety: "Galaxy",
+          unit_of_measure: "kg",
+          sources: { bangkerohan_retail: { prevail_price: 120 } },
+        },
+        {
+          commodity_id: "COM-0002",
+          name: "Carrots",
+          category: "Highland Vegetables",
+          variety: null,
+          unit_of_measure: "bundle",
+          sources: { bangkerohan_retail: { prevail_price: 80 } },
+        },
+      ],
+    });
+    vi.spyOn(pricesApi, "getPriceDetail").mockResolvedValue({
+      commodity_id: "COM-0001",
+      name: "Ampalaya",
+      variety: "Galaxy",
+      unit_of_measure: "kg",
+      selected_price_type: "bangkerohan_retail",
+      current_price: 120,
+      recent_records: [],
+      forecast: null,
+    });
+    vi.spyOn(pricesApi, "getHistoricalAveragePrices").mockResolvedValue({
+      frequency: "weekly",
+      commodity_id: "COM-0001",
+      commodity_name: "Ampalaya",
+      variety: "Galaxy",
+      price_type: "bangkerohan_retail",
+      unit_of_measure: "kg",
+      records: [],
+    });
+
+    const getRecordsSpy = vi.spyOn(pricesApi, "getPriceRecords").mockImplementation(async (cid, params = {}) => {
+      if (cid === "COM-0002") return [];
+      if (params.days === 7) {
+        return Array.from({ length: 22 }, (_, idx) => ({
+          record_id: `PRC-${idx}`,
+          commodity_id: cid,
+          price_date: isoDaysAgo(idx === 21 ? 6 : 0),
+          prevail_price: 120 - idx,
+          change: idx === 21 ? 5.0 : -1.0,
+          change_pct: 4.35,
+          uom: "kg",
+          encoded_by: idx === 0 ? "Maria Santos" : idx === 1 ? "System Import" : null,
+        }));
+      }
+      if (params.days === 30) {
+        return [
+          {
+            record_id: "PRC-30",
+            commodity_id: cid,
+            price_date: isoDaysAgo(20),
+            prevail_price: 95,
+            change: 5,
+            change_pct: 5.56,
+            uom: "sack",
+            encoded_by: "Dev SectionHead with Very Long Full Name For Wrapping",
+          },
+        ];
+      }
+      return [];
+    });
+
+    renderTrends(<DFTCTrends />);
+
+    // Default commodity is Ampalaya with variety Galaxy
+    const sectionHeading = await screen.findByRole("heading", {
+      name: "Recent Price Records of Ampalaya - Galaxy",
+    });
+    expect(sectionHeading).toBeInTheDocument();
+
+    const sectionRoot = sectionHeading.closest("div").parentElement;
+    expect(await within(sectionRoot).findByText("Maria Santos")).toBeInTheDocument();
+    const table = within(sectionRoot).getByRole("table");
+    const headers = within(table).getAllByRole("columnheader").map((th) => th.textContent);
+    expect(headers).toEqual(["Date", "UOM", "Price", "Change", "Encoded By"]);
+
+    expect(within(table).getByText("System Import")).toBeInTheDocument();
+
+    // Advance to page 2
+    fireEvent.click(within(sectionRoot).getByRole("button", { name: "2" }));
+    expect(await within(sectionRoot).findByText("+₱5")).toBeInTheDocument();
+
+    // Switch to Last 30 Days -> resets pagination to page 1, calls getPriceRecords with days: 30, renders actual UOM "sack"
+    fireEvent.click(within(sectionRoot).getByRole("button", { name: "Last 30 Days" }));
+    await waitFor(() => {
+      expect(getRecordsSpy).toHaveBeenCalledWith("COM-0001", {
+        price_type: "bangkerohan_retail",
+        days: 30,
+      });
+    });
+    expect(await within(sectionRoot).findByText("sack")).toBeInTheDocument();
+    expect(within(sectionRoot).getByText("Dev SectionHead with Very Long Full Name For Wrapping")).toBeInTheDocument();
+
+    // Switch to Last 90 Days -> empty state
+    fireEvent.click(within(sectionRoot).getByRole("button", { name: "Last 90 Days" }));
+    expect(
+      await within(sectionRoot).findByText(/No price records found in the last 90 days/i)
+    ).toBeInTheDocument();
+
+    // Switch to Carrots (no named variety) -> omits hyphen and variety suffix
+    fireEvent.click(screen.getByRole("button", { name: /Ampalaya/i }));
+    fireEvent.click(await screen.findByRole("button", { name: "Carrots" }));
+    expect(
+      await screen.findByRole("heading", { name: "Recent Price Records of Carrots" })
+    ).toBeInTheDocument();
+  });
+
+  it("enables Annual frequency in Historical Average Price on DFTC Market Trends and displays YTD and observation counts", async () => {
+    vi.spyOn(pricesApi, "getPriceList").mockResolvedValue({
+      items: [
+        {
+          commodity_id: "COM-0001",
+          name: "Ampalaya",
+          category: "Lowland Vegetables",
+          variety: "Galaxy",
+          unit_of_measure: "kg",
+          is_top10: true,
+          prices: {},
+          forecast: null,
+        },
+      ],
+    });
+    vi.spyOn(dftcApi, "getCommodityCatalog").mockResolvedValue({
+      items: [{ id: "COM-0001", name: "Ampalaya", variety: "Galaxy", is_top10: true }],
+      total: 1,
+    });
+    vi.spyOn(pricesApi, "getPriceDetail").mockResolvedValue({
+      commodity_id: "COM-0001",
+      name: "Ampalaya",
+      variety: "Galaxy",
+      unit_of_measure: "kg",
+      selected_price_type: "bangkerohan_retail",
+      current_price: 120,
+      recent_records: [],
+      forecast: null,
+    });
+    vi.spyOn(pricesApi, "getPriceRecords").mockResolvedValue([]);
+    const curYear = new Date().getFullYear();
+    const histSpy = vi.spyOn(pricesApi, "getHistoricalAveragePrices").mockImplementation(async (_cid, params = {}) => ({
+      frequency: params.frequency || "weekly",
+      commodity_id: "COM-0001",
+      commodity_name: "Ampalaya",
+      variety: "Galaxy",
+      price_type: "bangkerohan_retail",
+      unit_of_measure: "kg",
+      records:
+        params.frequency === "annual"
+          ? [
+              { period_start: `${curYear - 2}-01-01`, period_end: `${curYear - 2}-12-31`, average_price: 110.5, observation_count: 250 },
+              { period_start: `${curYear - 1}-01-01`, period_end: `${curYear - 1}-12-31`, average_price: null, observation_count: 0 },
+              { period_start: `${curYear}-01-01`, period_end: `${curYear}-12-31`, average_price: 125.0, observation_count: 180 },
+            ]
+          : [],
+    }));
+
+    renderTrends(<DFTCTrends />);
+    const annualOpt = await screen.findByRole("option", { name: "Annual" });
+    const freqSelect = annualOpt.closest("select");
+    expect(freqSelect.querySelector('option[value="weekly"]')).toBeInTheDocument();
+    expect(freqSelect.querySelector('option[value="monthly"]')).toBeInTheDocument();
+
+    fireEvent.change(freqSelect, { target: { value: "annual" } });
+    await waitFor(() => {
+      expect(histSpy).toHaveBeenCalledWith("COM-0001", {
+        price_type: "bangkerohan_retail",
+        frequency: "annual",
+        variety: "Galaxy",
+        start_offset_days: 0,
+      });
+    });
+    expect(await screen.findByText(new RegExp(`${curYear} \\(YTD\\).*₱125\\.00\\/kg`, "i"))).toBeInTheDocument();
+  });
+
+  it("renders Recent Arrival Volume Records with dynamic title, 3/6/12m controls, location overlay popover, Volume Change, and multiple encoders", async () => {
+    vi.spyOn(dftcApi, "getCommodityCatalog").mockResolvedValue({
+      items: [
+        { id: "COM-0003", name: "Ampalaya", category: "Lowland Vegetables", variety: null, is_top10: true },
+      ],
+      total: 1,
+    });
+    vi.spyOn(pricesApi, "getPriceList").mockResolvedValue({ items: [] });
+    vi.spyOn(analyticsApi, "getHistoricalSeasonalProduction").mockResolvedValue({
+      status: "unavailable",
+      records: [],
+    });
+
+    const m1 = monthEndMonthsAgo(1);
+    const m2 = monthEndMonthsAgo(2);
+    const m4 = monthEndMonthsAgo(4);
+    const m5 = monthEndMonthsAgo(5);
+
+    // Build history spanning > 3 months with monthly File Upload + zero prev
+    const historyRecords = [
+      {
+        arrival_date: m1,
+        volume_kg: 1500,
+        farm_source_volume_kg: 1000,
+        other_source_volume_kg: 500,
+        other_source_locations: ["Balutakay", "Surallah, South Cotabato"],
+        recorded_at: `${m1}T08:00:00Z`,
+        submission_method: "File Upload",
+        encoded_by: "Maria Santos, Dev SectionHead",
+      },
+      {
+        arrival_date: m2,
+        volume_kg: 1000,
+        farm_source_volume_kg: 1000,
+        other_source_volume_kg: 0,
+        other_source_locations: [],
+        recorded_at: `${m2}T08:00:00Z`,
+        submission_method: "File Upload",
+        encoded_by: "Maria Santos",
+      },
+      {
+        arrival_date: m4,
+        volume_kg: 1200,
+        farm_source_volume_kg: 1200,
+        other_source_volume_kg: 0,
+        other_source_locations: [],
+        recorded_at: `${m4}T08:00:00Z`,
+        submission_method: "File Upload",
+        encoded_by: null,
+      },
+      {
+        arrival_date: m5,
+        volume_kg: 0,
+        farm_source_volume_kg: 0,
+        other_source_volume_kg: 0,
+        other_source_locations: [],
+        recorded_at: `${m5}T08:00:00Z`,
+        submission_method: "File Upload",
+        encoded_by: "System Import",
+      },
+    ];
+
+    vi.spyOn(analyticsApi, "getArrivalPressure").mockResolvedValue({
+      status: "processed",
+      classification: "Normal",
+      commodity_id: "COM-0003",
+      commodity_name: "Carrots",
+      records: historyRecords.slice(0, 2),
+      history_records: historyRecords,
+    });
+
+    renderTrends(<DFTCTrends />);
+    fireEvent.click(screen.getByRole("button", { name: /Arrival Volume Trends/i }));
+
+    const arrivalHeading = await screen.findByRole("heading", {
+      name: "Recent Arrival Volume Records for Ampalaya",
+    });
+    expect(arrivalHeading).toBeInTheDocument();
+
+    // Default Last 3 Months shows m1 (+50.00%) and m2
+    const sectionRoot = arrivalHeading.closest("div").parentElement;
+    expect(await within(sectionRoot).findByText("+50.00%")).toBeInTheDocument();
+
+    // Recorded Other Sources Locations below totals in Card 2
+    expect(screen.getByText("Recorded Other Sources Locations")).toBeInTheDocument();
+    expect(screen.getByText("Balutakay, Surallah, South Cotabato")).toBeInTheDocument();
+
+    // Open Volume Change Details popover for the first row (+50.00%)
+    fireEvent.click(within(sectionRoot).getAllByRole("button", { name: /View Volume Change details/i })[0]);
+    expect(await screen.findByText("Volume Change Details")).toBeInTheDocument();
+    expect(screen.getByText("1,500 kg")).toBeInTheDocument();
+    expect(screen.getByText("1,000 kg")).toBeInTheDocument();
+    expect(screen.getByText("+500 kg")).toBeInTheDocument();
+
+    const table = within(sectionRoot).getByRole("table");
+    const headers = within(table).getAllByRole("columnheader").map((th) => th.textContent);
+    expect(headers).toEqual([
+      "Date",
+      "Farm Source",
+      "Other Sources",
+      "Combined Total",
+      "Volume Change",
+      "Date Added",
+      "Encoded By",
+      "Unit",
+    ]);
+
+    expect(within(table).getByText("Maria Santos, Dev SectionHead")).toBeInTheDocument();
+
+    // Only the row with positive Other Sources + locations renders the MapPin button
+    const locButtons = within(table).getAllByRole("button", { name: /View Other Sources Locations/i });
+    expect(locButtons).toHaveLength(1);
+    fireEvent.click(locButtons[0]);
+
+    expect(await screen.findByText("Other Sources Locations")).toBeInTheDocument();
+    expect(screen.getByText("Balutakay")).toBeInTheDocument();
+    expect(screen.getByText("Surallah, South Cotabato")).toBeInTheDocument();
+
+    // Switch to Last 6 Months -> reveals m4 (N/A because prev m5 is 0) and m5 (System Import)
+    fireEvent.click(within(sectionRoot).getByRole("button", { name: "Last 6 Months" }));
+    expect(await within(sectionRoot).findByText("N/A")).toBeInTheDocument();
+    expect(within(sectionRoot).getByText("System Import")).toBeInTheDocument();
+
+    // Switch to Last 12 Months -> works cleanly
+    fireEvent.click(within(sectionRoot).getByRole("button", { name: "Last 12 Months" }));
+    expect(within(sectionRoot).getByRole("button", { name: "Last 12 Months" })).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("synchronizes Variety filter (All Varieties, Regular, named variety, empty variety state, and commodity without varieties)", async () => {
+    vi.spyOn(dftcApi, "getCommodityCatalog").mockResolvedValue({
+      items: [
+        { id: "COM-AMP-REG", name: "Ampalaya", category: "Lowland Vegetables", variety: null, is_top10: true },
+        { id: "COM-AMP-GAL", name: "Ampalaya", category: "Lowland Vegetables", variety: "Galaxy", is_top10: false },
+      ],
+      total: 2,
+    });
+    vi.spyOn(pricesApi, "getPriceList").mockResolvedValue({ items: [] });
+    vi.spyOn(analyticsApi, "getHistoricalSeasonalProduction").mockResolvedValue({
+      status: "unavailable",
+      records: [],
+    });
+
+    const m1 = monthEndMonthsAgo(1);
+    const apSpy = vi.spyOn(analyticsApi, "getArrivalPressure").mockImplementation(async (cid, _y, _s, opts = {}) => {
+      if (opts.aggregateVarieties) {
+        return {
+          status: "processed",
+          classification: "Normal",
+          commodity_id: cid,
+          commodity_name: "Ampalaya",
+          current_arrival_kg: 300,
+          average_arrival_kg: 300,
+          records: [{ arrival_date: m1, volume_kg: 300, farm_source_volume_kg: 200, other_source_volume_kg: 100, other_source_locations: ["Tagum"] }],
+          history_records: [{ arrival_date: m1, volume_kg: 300, farm_source_volume_kg: 200, other_source_volume_kg: 100, other_source_locations: ["Tagum"], submission_method: "File Upload", encoded_by: "Maria Santos" }],
+        };
+      }
+      if (cid === "COM-AMP-REG") {
+        return {
+          status: "processed",
+          classification: "Low",
+          commodity_id: "COM-AMP-REG",
+          commodity_name: "Ampalaya",
+          current_arrival_kg: 200,
+          average_arrival_kg: 200,
+          records: [{ arrival_date: m1, volume_kg: 200, farm_source_volume_kg: 200, other_source_volume_kg: 0, other_source_locations: [] }],
+          history_records: [{ arrival_date: m1, volume_kg: 200, farm_source_volume_kg: 200, other_source_volume_kg: 0, other_source_locations: [], submission_method: "File Upload", encoded_by: "Maria Santos" }],
+        };
+      }
+      return {
+        status: "unavailable",
+        message: "No arrival volume records were found for this commodity.",
+        commodity_id: cid,
+        commodity_name: "Ampalaya",
+        records: [],
+        history_records: [],
+      };
+    });
+
+    renderTrends(<DFTCTrends />);
+    fireEvent.click(screen.getByRole("button", { name: /Arrival Volume Trends/i }));
+
+    const varietySelect = await screen.findByLabelText("Variety");
+    expect(await within(varietySelect).findByRole("option", { name: "Regular, Galaxy" })).toBeInTheDocument();
+    expect(within(varietySelect).getByRole("option", { name: "Regular" })).toBeInTheDocument();
+    expect(within(varietySelect).getByRole("option", { name: "Galaxy" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Recent Arrival Volume Records for Ampalaya" })).toBeInTheDocument();
+
+    // Switch to Regular -> calls strictVariety: true with COM-AMP-REG, updates title & Recorded Other Sources Locations
+    fireEvent.change(varietySelect, { target: { value: "__REGULAR__" } });
+    await waitFor(() => {
+      expect(apSpy).toHaveBeenCalledWith("COM-AMP-REG", null, null, {
+        aggregateVarieties: false,
+        strictVariety: true,
+      });
+    });
+    expect(await screen.findByRole("heading", { name: "Recent Arrival Volume Records for Ampalaya - Regular" })).toBeInTheDocument();
+    expect(await screen.findByText("No recorded locations")).toBeInTheDocument();
+
+    // Switch to Galaxy (no records) -> calls strictVariety: true with COM-AMP-GAL and shows empty state
+    fireEvent.change(varietySelect, { target: { value: "COM-AMP-GAL" } });
+    await waitFor(() => {
+      expect(apSpy).toHaveBeenCalledWith("COM-AMP-GAL", null, null, {
+        aggregateVarieties: false,
+        strictVariety: true,
+      });
+    });
+    expect(await screen.findByRole("heading", { name: "Recent Arrival Volume Records for Ampalaya - Galaxy" })).toBeInTheDocument();
+    expect(await screen.findByText(/No arrival-volume records found in the last 3 months for Ampalaya - Galaxy/i)).toBeInTheDocument();
+  });
+});
+
+describe("dftcTrendsArrivalData conservative Volume Change & location helpers", () => {
+  it("handles daily, weekly, monthly, annual, percentage, zero prev (N/A), ambiguous month-end Manual Input, mixed-frequency, and variety options", async () => {
+    const {
+      computeArrivalVolumeChangesByDate,
+      normalizeOtherSourceLocations,
+      collectRecordedOtherSourceLocations,
+      buildArrivalVarietyOptions,
+      filterArrivalRecordsByMonths,
+    } = await import("../app/dftc/pages/dftcTrendsArrivalData");
+
+    const map = computeArrivalVolumeChangesByDate([
+      // Annual sole-in-year File Upload (2024 -> 2025: +25.00%)
+      { arrival_date: "2024-12-31", volume_kg: 1000, submission_method: "File Upload" },
+      { arrival_date: "2025-12-31", volume_kg: 1250, submission_method: "File Upload" },
+      // Monthly File Upload series (2026-09-30 -> 2026-10-31: 0.00%)
+      { arrival_date: "2026-09-30", volume_kg: 1200, submission_method: "File Upload" },
+      { arrival_date: "2026-10-31", volume_kg: 1200, submission_method: "File Upload" },
+      // Ambiguous month-end Manual Input
+      { arrival_date: "2026-11-30", volume_kg: 900, submission_method: "Manual Input" },
+      // Mixed provenance on same date
+      { arrival_date: "2026-12-03", volume_kg: 300, submission_method: "File Upload, Manual Input" },
+      // Consecutive daily Manual Input
+      { arrival_date: "2026-12-04", volume_kg: 400, submission_method: "Manual Input" },
+      { arrival_date: "2026-12-05", volume_kg: 340, submission_method: "Manual Input" },
+      // Zero previous volume -> N/A
+      { arrival_date: "2026-12-08", volume_kg: 0, submission_method: "Manual Input" },
+      { arrival_date: "2026-12-09", volume_kg: 50, submission_method: "Manual Input" },
+    ]);
+
+    expect(map.get("2025-12-31")?.volumeChangePct).toBe(25);
+    expect(map.get("2026-10-31")?.volumeChangePct).toBe(0);
+    expect(map.get("2026-11-30")?.status).toBe("unavailable");
+    expect(map.get("2026-12-03")?.status).toBe("unavailable");
+    expect(map.get("2026-12-04")?.status).toBe("unavailable"); // prev day was mixed
+    expect(map.get("2026-12-05")?.volumeChange).toBe(-60);
+    expect(map.get("2026-12-05")?.volumeChangePct).toBe(-15);
+    expect(map.get("2026-12-09")?.isPrevZero).toBe(true);
+    expect(map.get("2026-12-09")?.volumeChangePct).toBeNull();
+
+    expect(
+      normalizeOtherSourceLocations({
+        other_source_volume_kg: 10,
+        other_source_locations: [" tagum ", "Balutakay", "Tagum", ""],
+      })
+    ).toEqual(["Balutakay", "tagum"]);
+    expect(
+      collectRecordedOtherSourceLocations([
+        { other_source_volume_kg: 10, other_source_locations: ["Tagum"] },
+        { other_source_volume_kg: 0, other_source_locations: ["Ignored"] },
+        { other_source_volume_kg: 20, other_source_locations: ["Balutakay", "tagum"] },
+      ])
+    ).toEqual(["Balutakay", "Tagum"]);
+
+    const withNamed = buildArrivalVarietyOptions(
+      [
+        { id: "C1", name: "Carrots", variety: null },
+        { id: "C2", name: "Carrots", variety: "Small" },
+        { id: "C3", name: "Carrots", variety: "Big" },
+      ],
+      "Carrots"
+    );
+    expect(withNamed.options.map((o) => o.label)).toEqual(["Regular, Big, Small", "Regular", "Big", "Small"]);
+    expect(withNamed.defaultValue).toBe("__ALL__");
+
+    const withoutNamed = buildArrivalVarietyOptions(
+      [{ id: "K1", name: "Kamatis", variety: null }],
+      "Kamatis"
+    );
+    expect(withoutNamed.options.map((o) => o.label)).toEqual(["Regular"]);
+    expect(withoutNamed.defaultValue).toBe("__REGULAR__");
+
+    const filtered = filterArrivalRecordsByMonths(
+      [{ arrival_date: "2026-09-04" }, { arrival_date: "2026-09-05" }, { arrival_date: "2026-12-05" }],
+      3,
+      "2026-12-05"
+    );
+    expect(filtered.map((r) => r.arrival_date)).toEqual(["2026-09-05", "2026-12-05"]);
+  });
+});
+
 
 
