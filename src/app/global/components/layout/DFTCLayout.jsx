@@ -14,7 +14,8 @@ import {
   Settings,
   Info,
   ClipboardList,
-  Loader2
+  Loader2,
+  Download
 } from "lucide-react";
 import { Footer } from "../Footer";
 import { LastUpdatedButton } from "../ui/BackgroundProcessBadge";
@@ -26,6 +27,7 @@ import { useAuth } from "../../contexts/AuthContext";
 import { useBackgroundProcess, INGESTION_QUERY_PREFIXES } from "../../contexts/BackgroundProcessContext";
 import { formatManilaTime, formatPersonName } from "../../utils/apiTransforms";
 import { prefetchDftcTrends, prefetchDftcWorkspace } from "../../hooks/dftcWorkspaceQueries";
+import { usePWAInstall } from "../../hooks/usePWAInstall";
 import { isPrivilegedDftcPosition } from "../../../dftc/utils/positionAccess";
 
 const DFTC_NAV = [
@@ -56,6 +58,8 @@ function DFTCLayoutInner() {
   const location = useLocation();
   const navigate = useNavigate();
   const { user, logout } = useAuth();
+  const { isInstalled, promptInstall } = usePWAInstall();
+  const [installing, setInstalling] = useState(false);
   const [avatarOpen, setAvatarOpen] = useState(false);
   const dropdownRef = useRef(null);
   const active = getActive(location.pathname);
@@ -142,6 +146,13 @@ function DFTCLayoutInner() {
     setAvatarOpen(false);
     await logout();
     navigate("/login", { replace: true });
+  };
+
+  const handleInstall = async () => {
+    setInstalling(true);
+    await promptInstall();
+    setInstalling(false);
+    setAvatarOpen(false);
   };
 
   // Replace the workspace content while the account is still on an
@@ -288,6 +299,14 @@ function DFTCLayoutInner() {
   >
                     <Info className="w-4 h-4 flex-shrink-0 text-[var(--hw-neutral-500)]" />
                     About
+                  </button>
+                  <button
+    onClick={handleInstall}
+    disabled={isInstalled || installing}
+    className="w-full flex items-center gap-3 px-4 py-2.5 text-[14px] font-medium text-[var(--hw-green-700)] hover:bg-[var(--hw-green-50)] disabled:opacity-40 disabled:cursor-not-allowed disabled:text-[var(--hw-neutral-500)] transition-colors text-left"
+  >
+                    <Download className="w-4 h-4 flex-shrink-0" />
+                    {isInstalled ? "App Installed" : installing ? "Installing..." : "Get the App"}
                   </button>
                   <button
     onClick={handleLogout}
