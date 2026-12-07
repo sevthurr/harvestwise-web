@@ -1083,6 +1083,7 @@ export default function DFTCArrivalInput() {
   const [saveProgress, setSaveProgress] = useState(0);
   const [saveProgressStage, setSaveProgressStage] = useState("Validating arrival records...");
   const [saveError, setSaveError] = useState("");
+  const [saveNotice, setSaveNotice] = useState("");
   const catalogRef = useRef(null);
   const catalogItemsRef = useRef([]);
   const catalogRowsRef = useRef([]);
@@ -1352,6 +1353,7 @@ export default function DFTCArrivalInput() {
     if (oldTimer.current) clearTimeout(oldTimer.current);
     // Any edit means the user is acting on the failure notice.
     setSaveError("");
+    setSaveNotice("");
     setSaveStatus("saving");
     saveTimer.current = setTimeout(async () => {
       const payload = arrivalDraftStateRef.current;
@@ -2127,9 +2129,12 @@ export default function DFTCArrivalInput() {
   async function handleSave() {
     if (reportingDateError) return;
     setIsSaving(true);
+    setSaveError("");
+    setSaveNotice("");
     setSaveProgress(20);
     setSaveProgressStage("Validating arrival records...");
     let totalSaved = 0;
+    let approvalRequested = false;
 
     const tabsWithRecords = ARRIVAL_MARKET_TABS.filter((tab) => getTabCount(tab.id) > 0);
     if (tabsWithRecords.length === 0) {
@@ -2234,8 +2239,22 @@ export default function DFTCArrivalInput() {
           records
         };
 
-        await parseResponse(await apiPost("/dftc/submissions/manual", payload));
+        const result = await parseResponse(await apiPost("/dftc/submissions/manual", payload));
+        if (result?.approval_request) {
+          approvalRequested = true;
+          break;
+        }
         totalSaved += records.length;
+      }
+
+      if (approvalRequested) {
+        setIsSaving(false);
+        setSaveProgress(100);
+        setSaveProgressStage("Edit request submitted for approval.");
+        setSaveNotice(
+          "This date already has saved arrival data. Your changes were sent for approval and will be applied after a DFTC reviewer approves them. Your draft remains available until then."
+        );
+        return;
       }
 
       setSaveProgress(95);
@@ -2323,6 +2342,15 @@ export default function DFTCArrivalInput() {
     >
       <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-px" />
       {saveError}
+    </div>
+  ) : null;
+  const saveNoticeAlert = saveNotice ? (
+    <div
+      role="status"
+      className="mb-2 flex items-start gap-1.5 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[12px] text-amber-800"
+    >
+      <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-px" />
+      {saveNotice}
     </div>
   ) : null;
 
@@ -2741,6 +2769,7 @@ export default function DFTCArrivalInput() {
           </div>
 
           <div className="pt-2">
+            {saveNoticeAlert}
             {saveErrorAlert}
             {reportingDateError && (
               <p
@@ -2832,6 +2861,7 @@ export default function DFTCArrivalInput() {
   // ── RENDER DATA INPUT MODE ─────────────────────────────────────────────────
   return (
     <div className="px-3 xs:px-4 sm:px-6 md:px-8 lg:px-10 py-4 sm:py-5 pb-24 md:pb-8 max-w-[1440px] mx-auto" style={{ overflowX: "hidden" }}>
+      {saveNoticeAlert}
       {saveErrorAlert}
       {/* Draft restoration banner */}
       {hasDraft && !draftDismissed && (

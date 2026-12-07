@@ -436,6 +436,49 @@ describe('DFTCArrivalInput Unified Entry & Excel-Aligned Review', () => {
     expect(screen.getAllByText(/800/).length).toBeGreaterThan(0);
   });
 
+  it('keeps the draft and explains when a saved arrival edit needs approval', async () => {
+    const base = mockFetch();
+    global.fetch = vi.fn(async (url, opts) => {
+      if (url.includes('/dftc/submissions/manual') && opts?.method === 'POST') {
+        return {
+          ok: true,
+          status: 201,
+          json: async () => ({
+            submission: { id: 'SUB-1' },
+            accepted_count: 0,
+            approval_request: { id: 'APR-1', status: 'pending' }
+          })
+        };
+      }
+      return base(url, opts);
+    });
+
+    renderDFTCArrivalInput();
+    fireEvent.click(screen.getByText(/Lowland Vegetables/i).closest('button'));
+    fireEvent.change(screen.getAllByPlaceholderText('0')[0], { target: { value: '800' } });
+    fireEvent.click(screen.getByRole('button', { name: /Review Entered Data/i }));
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /Save DFTC Arrival Volume/i })).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /Save DFTC Arrival Volume/i }));
+    await waitFor(() => {
+      expect(screen.getByText('Confirm Finalize & Save Arrival Volume')).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByRole('checkbox'));
+    fireEvent.click(screen.getByRole('button', { name: /Finalize & Save/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/sent for approval/i)).toBeInTheDocument();
+      expect(screen.getByText(/draft remains available/i)).toBeInTheDocument();
+    });
+    expect(mockNavigate).not.toHaveBeenCalledWith('/dftc/input', expect.anything());
+    expect(global.fetch.mock.calls.filter(([url, opts]) =>
+      url.includes('/dftc/submissions/manual') && opts?.method === 'POST'
+    )).toHaveLength(1);
+  });
+
   it('fetches the shared draft on entering review mode and then polls every 3 s', async () => {
     vi.useFakeTimers();
     try {
