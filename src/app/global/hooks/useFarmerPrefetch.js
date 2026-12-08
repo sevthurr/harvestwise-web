@@ -27,6 +27,11 @@ export function currentReferenceMonth(date = new Date()) {
   return `${parts.year}-${parts.month}-01`;
 }
 
+export function currentPlantingEvaluationDate(date = new Date()) {
+  const parts = manilaTodayParts(date);
+  return `${parts.year}-${parts.month}-${parts.day}`;
+}
+
 export function monthlyRecommendationsKey(referenceMonth = currentReferenceMonth()) {
   return ["market", "monthly-recommendations", referenceMonth];
 }
@@ -36,6 +41,20 @@ export async function fetchMonthlyRecommendations(referenceMonth = currentRefere
   const response = await apiGet(`/market/monthly-recommendations${suffix}`);
   if (!response.ok) {
     const error = new Error("Failed to load monthly recommendations");
+    error.status = response.status;
+    throw error;
+  }
+  return parseResponse(response);
+}
+
+export function plantingOpportunitiesKey(evaluationDate = currentPlantingEvaluationDate()) {
+  return ["market", "planting-opportunities", evaluationDate];
+}
+
+export async function fetchPlantingOpportunities() {
+  const response = await apiPost("/market/planting-opportunities/evaluate", {});
+  if (!response.ok) {
+    const error = new Error("Failed to load planting opportunities");
     error.status = response.status;
     throw error;
   }

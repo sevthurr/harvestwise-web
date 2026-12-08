@@ -61,6 +61,20 @@ export function selectCellMarkers(marker) {
     });
   }
 
+  if (marker.advisories?.length) {
+    const counts = {
+      Recommended: 0,
+      "Proceed with Caution": 0,
+      "Avoid for Now": 0,
+    };
+    marker.advisories.forEach((item) => {
+      if (Object.prototype.hasOwnProperty.call(counts, item.advisory_category)) {
+        counts[item.advisory_category] += 1;
+      }
+    });
+    candidates.push({ kind: "advisories", counts });
+  }
+
   if (marker.weather) {
     candidates.push({
       kind: "weather",
@@ -89,7 +103,7 @@ export function selectCellMarkers(marker) {
   };
 }
 
-const KIND_PRIORITY = { crop: 0, weather: 1, event: 2, payday: 3 };
+const KIND_PRIORITY = { crop: 0, advisories: 1, weather: 2, event: 3, payday: 4 };
 
 /**
  * Which legend entries a month actually needs.
@@ -98,18 +112,19 @@ const KIND_PRIORITY = { crop: 0, weather: 1, event: 2, payday: 3 };
  * the old legend never mentioned the crop icon or the payday dot at all.
  *
  * @param {Record<string, object>} markers  a whole month from buildCalendarMarkers()
- * @returns {string[]}  subset of ['weather', 'event', 'payday', 'crop']
+ * @returns {string[]}  subset of ['weather', 'event', 'payday', 'crop', 'advisories']
  */
 export function legendKindsFor(markers) {
   const present = new Set();
   for (const day of Object.values(markers || {})) {
     if (day?.crop) present.add("crop");
+    if (day?.advisories?.length) present.add("advisories");
     if (day?.weather) present.add("weather");
     if (day?.event) present.add("event");
     if (day?.payday) present.add("payday");
   }
   // Weather is the only entry with internal variants, so it collapses to one row.
-  return ["crop", "weather", "event", "payday"].filter((k) => present.has(k));
+  return ["crop", "advisories", "weather", "event", "payday"].filter((k) => present.has(k));
 }
 
 /**

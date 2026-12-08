@@ -88,6 +88,7 @@ const TOP10_COMMODITY_CATEGORIES = COMMODITY_CATEGORIES.map((cat) => ({
 })).filter((cat) => cat.commodities.length > 0);
 
 const DFTC_DAILY_TRENDS_STALE_TIME = 24 * 60 * 60 * 1000;
+const DFTC_PRICE_DETAIL_STALE_TIME = 5 * 60 * 1000;
 
 function getCommodityCategory(name) {
   return getCategoryFor(name) ?? "—";
@@ -1236,7 +1237,8 @@ function DFTCTrends() {
       }),
     enabled: Boolean(pCommodityId) && apiBacked,
     placeholderData: (prev) => prev,
-    staleTime: DFTC_DAILY_TRENDS_STALE_TIME,
+    staleTime: DFTC_PRICE_DETAIL_STALE_TIME,
+    refetchOnMount: "always",
   });
 
   const isPricesLoading =

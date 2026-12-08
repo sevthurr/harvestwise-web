@@ -269,6 +269,16 @@ function ForecastPriceTrendChart({
     return chartData;
   }, [chartData, isUnified]);
 
+  const hasForecastData =
+    isUnified &&
+    displayData.some((point) => point.predicted != null && !point.isTransition);
+  const hasForecastRangeData =
+    hasForecastData &&
+    displayData.some(
+      (point) =>
+        point.lower != null && point.upper != null && !point.isTransition
+    );
+
   // Determine boundary date between actual and forecast
   const boundaryDate = useMemo(() => {
     if (forecastBoundaryDate) return forecastBoundaryDate;
@@ -615,16 +625,20 @@ function ForecastPriceTrendChart({
               </span>
               <span className="font-medium text-black">{actualLabel}</span>
             </div>
-            <div className="flex items-center gap-1.5 sm:gap-2">
-              <span className="inline-flex items-center justify-center w-4 sm:w-5 h-0.5 bg-[#22c55e]">
-                <span className="w-1.5 sm:w-2 h-1.5 sm:h-2 rounded-full border-2 border-[#22c55e] bg-white" />
-              </span>
-              <span className="font-medium text-black">{forecastLabel}</span>
-            </div>
-            <div className="flex items-center gap-1.5 sm:gap-2">
-              <span className="inline-block w-3.5 sm:w-4 h-2 sm:h-2.5 bg-[#22c55e]/20 border border-[#86efac] border-dashed rounded-xs" />
-              <span className="font-medium text-black">{forecastRangeLabel}</span>
-            </div>
+            {hasForecastData && (
+              <div className="flex items-center gap-1.5 sm:gap-2">
+                <span className="inline-flex items-center justify-center w-4 sm:w-5 h-0.5 bg-[#22c55e]">
+                  <span className="w-1.5 sm:w-2 h-1.5 sm:h-2 rounded-full border-2 border-[#22c55e] bg-white" />
+                </span>
+                <span className="font-medium text-black">{forecastLabel}</span>
+              </div>
+            )}
+            {hasForecastRangeData && (
+              <div className="flex items-center gap-1.5 sm:gap-2">
+                <span className="inline-block w-3.5 sm:w-4 h-2 sm:h-2.5 bg-[#22c55e]/20 border border-[#86efac] border-dashed rounded-xs" />
+                <span className="font-medium text-black">{forecastRangeLabel}</span>
+              </div>
+            )}
           </div>
         ) : (
           <div className="flex flex-wrap gap-4 mt-2 justify-center">
