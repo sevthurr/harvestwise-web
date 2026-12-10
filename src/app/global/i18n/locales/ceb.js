@@ -515,7 +515,7 @@ export const ceb = {
         filter_market: "Palengke",
         filter_price_type: "Uri sa Presyo",
         filter_forecast_horizon: "Panahon sa Tagna",
-        filter_variety: "Klase",
+        filter_variety: "Barayti",
         retail: "Retail",
         wholesale: "Wholesale",
         bangkerohan_market: "Bankerohan Public Market",
