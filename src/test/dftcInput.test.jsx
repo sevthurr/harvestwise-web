@@ -413,23 +413,24 @@ describe('DFTCInput Submit Data Page', () => {
     renderDFTCInput();
 
     await waitFor(() => {
-      expect(screen.getByText("Today's Draft")).toBeInTheDocument();
+      expect(screen.getByText("Today's Entry")).toBeInTheDocument();
       expect(screen.getByText("Recent Saved Data")).toBeInTheDocument();
     });
 
     // Check heading hierarchy / order
-    const draftHeading = screen.getByText("Today's Draft");
+    const draftHeading = screen.getByText("Today's Entry");
     const savedHeading = screen.getByText("Recent Saved Data");
     expect(draftHeading.compareDocumentPosition(savedHeading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 
-    // Verify draft item is listed
-    expect(screen.getAllByText('Unsaved Draft').length).toBeGreaterThan(0);
+    // Verify draft item is listed with plain-text Draft status
+    const draftRow = document.getElementById('draft-row-local-price-draft');
+    expect(draftRow).toBeTruthy();
+    expect(within(draftRow).getByText('Draft')).toBeInTheDocument();
 
     // Clicking draft navigates to price input with restoreDraft state
-    const draftRow = screen.getAllByText('Unsaved Draft')[0].closest('tr');
     fireEvent.click(draftRow);
 
-    expect(mockNavigate).toHaveBeenCalledWith('/dftc/price-input', expect.objectContaining({
+    expect(mockNavigate).toHaveBeenCalledWith(expect.stringContaining('/dftc/price-input'), expect.objectContaining({
       state: expect.objectContaining({ restoreDraft: true })
     }));
 
@@ -612,7 +613,7 @@ describe('DFTCInput Submit Data Page', () => {
     renderDFTCInput();
 
     await waitFor(() => {
-      expect(screen.getByText("Today's Draft")).toBeInTheDocument();
+      expect(screen.getByText("Today's Entry")).toBeInTheDocument();
       expect(screen.queryByText('Selected')).toBeNull();
       const draftRow = document.getElementById('draft-row-local-price-draft');
       expect(draftRow).toBeTruthy();

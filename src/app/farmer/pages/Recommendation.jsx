@@ -1,11 +1,9 @@
-import { useState, useMemo, useEffect } from "react";
+import { useState, useMemo, useEffect, useRef } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ChevronLeft,
   ChevronRight,
-  ChevronDown,
-  ChevronUp,
   ArrowRight,
   CloudRain,
   CloudSun,
@@ -21,25 +19,27 @@ import {
 } from "lucide-react";
 import { CommodityIllustration } from "../../global/components/shared/CommodityIllustrations";
 import { apiGet, parseResponse } from "../../global/api";
-import { toCamelCase } from "../../global/utils/apiTransforms";
+import { manilaTodayParts, toCamelCase } from "../../global/utils/apiTransforms";
 import { useLanguage } from "../../global/contexts/LanguageContext";
-import { recommendationSummary } from "../utils/plantingLabels";
 import { Skeleton } from "../components/shared/FarmerSkeletons";
 import { useCrops, isArchivedCrop } from "../components/crops/CropsContext";
 import { DAVAO_CITY_FALLBACK_COORDINATES } from "../../global/constants/location";
 import { WeatherLocationBanner } from "../components/shared/WeatherLocationBanner";
+import { PreferredStar } from "../components/shared/PreferredStar";
 import { refetchOnMountIfOnline } from "../../global/lib/queryClient";
 import { explainRainfall } from "../../global/components/shared/weatherExplanations";
 import { resolveFactorCondition } from "../utils/factorColors";
+import { isPreferredCrop } from "../utils/cropPreferences";
 import {
+  currentPlantingEvaluationDate,
   fetchFarmerProfile,
-  fetchMonthlyRecommendations,
-  monthlyRecommendationsKey,
+  fetchPlantingOpportunities,
+  plantingOpportunitiesKey,
 } from "../../global/hooks/useFarmerPrefetch";
-import { sortWithPreferredFirst, isPreferredCrop } from "../utils/cropPreferences";
-import { PreferredStar } from "../components/shared/PreferredStar";
-import { isHWCommodity } from "../../global/data/commodities";
-import { localizeRecommendationExplanation } from "../utils/plantingLabels";
+import {
+  firstFourteenWeatherForecasts,
+  addOpportunityMarkers,
+} from "../utils/calendarMarkers";
 
 const TwoToneStormIcon = ({ className }) => (
   <svg
@@ -300,11 +300,6 @@ const MONTH_NAMES = [
   "December"
 ];
 
-const MONTH_SHORT_NAMES = [
-  "Jan", "Feb", "Mar", "Apr", "May", "Jun",
-  "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"
-];
-
 function monthKey(year, month) {
   return `${year}-${month}`;
 }
@@ -318,7 +313,25 @@ function firstWeekday(year, month) {
 }
 
 function hasAnyMarker(m) {
-  return !!(m.crop || m.weather || m.hasEvent || m.event || m.payday);
+  return !!(m.crop || m.advisories?.length || m.weather || m.hasEvent || m.event || m.payday);
+}
+
+const DISPLAYABLE_ADVISORY_CATEGORIES = new Set([
+  "Recommended",
+  "Proceed with Caution",
+  "Avoid for Now",
+]);
+const ADVISORY_CATEGORY_ORDER = [
+  "Recommended",
+  "Proceed with Caution",
+  "Avoid for Now",
+];
+
+function isDisplayableAdvisory(item) {
+  return (
+    item?.status !== "unavailable" &&
+    DISPLAYABLE_ADVISORY_CATEGORIES.has(item?.advisory_category)
+  );
 }
 
 const WIcon = ({ type }) => {
@@ -351,31 +364,6 @@ const _weatherNote = (type, info, t) => {
 };
 
 // Default high-quality factor profiles for recommended crops matching the design
-const DEFAULT_RECOMMENDED_PROFILES = {
-  "COM-0004": {
-    bestVariety: "Diamante Big",
-    plantWindow: (m) => `${m} 1–20`,
-    harvestWindow: (m, t) => (m === "August" ? (t ? t("farmer.calendar.months.november", {}, "November") : "November") : (t ? t("farmer.calendar.months.december", {}, "December") : "December")),
-    factors: (m, p, t) => ({
-      price: t ? t("farmer.calendar.factor_price_kamatis", {}, "₱85/kg today, rising trend over the past two weeks.") : "₱85/kg today, rising trend over the past two weeks.",
-      supply: t ? t("farmer.calendar.factor_supply_kamatis", {}, "Arrivals at DFTC dropped this week compared to last.") : "Arrivals at DFTC dropped this week compared to last.",
-      production: t ? t("farmer.calendar.factor_production_kamatis", {}, "Supply is usually moderate.") : "Supply is usually moderate.",
-      weather: t ? t("farmer.calendar.factor_weather_kamatis", {}, "Dry days available in early and mid-month for planting.") : "Dry days available in early and mid-month for planting.",
-    })
-  },
-  "COM-0001": {
-    bestVariety: "Galaxy",
-    plantWindow: (m) => `${m} 1–15`,
-    harvestWindow: (m, t) => (m === "August" ? (t ? t("farmer.calendar.months.november", {}, "November") : "November") : (t ? t("farmer.calendar.months.december", {}, "December") : "December")),
-    factors: (m, p, t) => ({
-      price: t ? t("farmer.calendar.factor_price_ampalaya", {}, "₱90/kg today, stable prices with strong market demand.") : "₱90/kg today, stable prices with strong market demand.",
-      supply: t ? t("farmer.calendar.factor_supply_ampalaya", {}, "Arrivals at DFTC dropped this week compared to last.") : "Arrivals at DFTC dropped this week compared to last.",
-      production: t ? t("farmer.calendar.factor_production_ampalaya", {}, "Supply is usually moderate.") : "Supply is usually moderate.",
-      weather: t ? t("farmer.calendar.factor_weather_ampalaya", {}, "Suitable planting days available.") : "Suitable planting days available.",
-    })
-  }
-};
-
 const CalendarGrid = ({ year, month, selectedDay, onSelectDay, calendarData }) => {
   const { t } = useLanguage();
   const today = new Date();
@@ -420,12 +408,24 @@ const CalendarGrid = ({ year, month, selectedDay, onSelectDay, calendarData }) =
           const isToday = day === todayDay;
           const isSelected = day === selectedDay;
           const isPast = checkIsPassed(day);
+          const advisories = (m.advisories || []).filter(isDisplayableAdvisory);
+          const advisoryCounts = advisories.reduce((counts, item) => {
+            const category = item.advisory_category;
+            counts[category] = (counts[category] || 0) + 1;
+            return counts;
+          }, {});
+          const advisoryLabel = Object.entries(advisoryCounts)
+            .map(([category, count]) => `${category} ${count}`)
+            .join(", ");
 
           return (
             <button
               key={day}
               type="button"
               onClick={() => onSelectDay(day)}
+              aria-label={advisories.length
+                ? `${day}, planting advisories: ${advisoryLabel}`
+                : undefined}
               className={`flex flex-col items-center justify-start pt-1 pb-1 min-h-[44px] sm:min-h-[48px] rounded-xl text-[12px] sm:text-[13px] font-medium transition-all
                 ${isSelected
                   ? "bg-[var(--hw-green-50)] text-black font-bold ring-2 ring-[var(--hw-green-700)] shadow-xs"
@@ -439,30 +439,51 @@ const CalendarGrid = ({ year, month, selectedDay, onSelectDay, calendarData }) =
             >
               <span className="leading-none mb-0.5">{day}</span>
               {marked && (
-                <div className="flex items-center justify-center gap-0.5 sm:gap-1 px-0.5">
-                  {m.crop && (
-                    <span
-                      className="text-[12px] sm:text-[13px] leading-none select-none flex-shrink-0"
-                      role="img"
-                      aria-label="crop schedule"
-                    >
-                      🌱
+                <div className="flex flex-col items-center gap-0.5 px-0.5">
+                  {advisories.length > 0 && (
+                    <span className="calendar-day-advisories flex items-center justify-center gap-0.5" aria-hidden="true">
+                      {[
+                        ["Recommended", "bg-green-600"],
+                        ["Proceed with Caution", "bg-amber-500"],
+                        ["Avoid for Now", "bg-red-600"],
+                      ]
+                        .filter(([category]) => advisoryCounts[category] > 0)
+                        .map(([category, color]) => (
+                          <span
+                            key={category}
+                            className={`h-1.5 w-1.5 rounded-full ${color}`}
+                            title={`${category}: ${advisoryCounts[category]}`}
+                          />
+                        ))}
                     </span>
                   )}
-                  {m.weather && (
-                    <WIcon
-                      type={m.weather}
-                      cls={`w-3.5 h-3.5 flex-shrink-0 ${weatherColor(m.weather, isSelected)}`}
-                    />
-                  )}
-                  {m.hasEvent && (
-                    <span
-                      className="text-[12px] sm:text-[13px] leading-none select-none flex-shrink-0"
-                      role="img"
-                      aria-label="events"
-                    >
-                      📅
-                    </span>
+                  {(m.weather || m.hasEvent || m.crop) && (
+                    <div className="calendar-day-icons flex max-w-full flex-wrap items-center justify-center gap-x-0.5 gap-y-0.5">
+                        {m.weather && (
+                          <WIcon
+                            type={m.weather}
+                            cls={`w-3.5 h-3.5 flex-shrink-0 ${weatherColor(m.weather, isSelected)}`}
+                          />
+                        )}
+                        {m.hasEvent && (
+                          <span
+                            className="text-[12px] sm:text-[13px] leading-none select-none flex-shrink-0"
+                            role="img"
+                            aria-label="events"
+                          >
+                            📅
+                          </span>
+                        )}
+                        {m.crop && (
+                          <span
+                            className="text-[12px] sm:text-[13px] leading-none select-none flex-shrink-0"
+                            role="img"
+                            aria-label="crop schedule"
+                          >
+                            🌱
+                          </span>
+                        )}
+                    </div>
                   )}
                 </div>
               )}
@@ -474,9 +495,219 @@ const CalendarGrid = ({ year, month, selectedDay, onSelectDay, calendarData }) =
   );
 };
 
-const SelectedDateDetails = ({ year, month, day, markers = {}, onClose }) => {
+const ADVISORY_FACTORS = [
+  {
+    key: "price_outlook",
+    labelKey: "farmer.calendar.factor_price",
+    fallbackLabel: "Price",
+    module: "price",
+    Icon: Banknote,
+  },
+  {
+    key: "arrival_pressure",
+    labelKey: "farmer.calendar.factor_supply",
+    fallbackLabel: "Supply",
+    module: "supply",
+    Icon: Package,
+  },
+  {
+    key: "historical_seasonal_production_level",
+    labelKey: "farmer.calendar.factor_production",
+    fallbackLabel: "Production",
+    module: "production",
+    Icon: Leaf,
+  },
+  {
+    key: "weather_risk",
+    labelKey: "farmer.calendar.factor_weather",
+    fallbackLabel: "Weather",
+    module: "weather",
+    Icon: Cloud,
+  },
+];
+
+function PlantingAdvisoryCard({
+  item,
+  t,
+  isExpanded,
+  onToggle,
+  isHighlighted = false,
+  preferredCrops = [],
+}) {
   const navigate = useNavigate();
-  const { langCode, t } = useLanguage();
+  const factorEvidence = item.factor_evidence || {};
+  const advisory = item.advisory_category;
+  const categoryTone = advisory === "Recommended"
+    ? "border-green-200 bg-green-50 text-green-800"
+    : advisory === "Proceed with Caution"
+      ? "border-amber-200 bg-amber-50 text-amber-800"
+      : advisory === "Avoid for Now"
+        ? "border-red-200 bg-red-50 text-red-800"
+        : "border-[var(--hw-neutral-200)] bg-[var(--hw-neutral-50)] text-[var(--hw-neutral-700)]";
+  const riskIndicators = ADVISORY_FACTORS
+    .map(({ key, labelKey, fallbackLabel }) => ({
+      factor: factorEvidence[key],
+      label: t(labelKey, {}, fallbackLabel),
+    }))
+    .filter(({ factor }) =>
+      factor?.status === "available" &&
+      typeof factor.score === "number" &&
+      factor.score > 0
+    );
+  const harvestWindow = item.harvest_window_start && item.harvest_window_end
+    ? `${item.harvest_window_start} – ${item.harvest_window_end}`
+    : null;
+
+  return (
+    <article
+      className={`bg-white rounded-2xl border p-4 space-y-3 transition-all duration-700 ease-out ${
+        isHighlighted
+          ? "bg-[var(--hw-green-50)] border-[var(--hw-neutral-200)] shadow-[var(--shadow-xs)]"
+          : "border-[var(--hw-neutral-200)] shadow-[var(--shadow-xs)]"
+      }`}
+    >
+      <div className="flex items-start gap-3.5">
+        <CommodityIllustration
+          commodityId={item.commodity_id}
+          commodityName={item.commodity_name}
+          baseName={item.commodity_name}
+          className="w-11 h-11 flex-shrink-0 mt-0.5"
+        />
+        <div className="flex-1 min-w-0 space-y-1">
+          <div className="flex items-start justify-between gap-2">
+            <div className="flex items-center gap-2 flex-wrap min-w-0">
+              <h3 className="text-[15px] font-bold text-black">
+                <span>{item.commodity_name || "Crop"}</span>
+                {item.commodity_variety && (
+                  <span className="text-[14px] font-medium">
+                    {" · "}{item.commodity_variety}
+                  </span>
+                )}
+                {isPreferredCrop(
+                  { id: item.commodity_id, name: item.commodity_name },
+                  preferredCrops,
+                ) && <PreferredStar className="w-4 h-4 text-amber-500" />}
+              </h3>
+            </div>
+            <span className={`shrink-0 rounded-full border px-2.5 py-1 text-[11px] font-semibold ${categoryTone}`}>
+              {advisory || t("farmer.calendar.advisory_unavailable", {}, "Assessment unavailable")}
+            </span>
+          </div>
+          {harvestWindow && (
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[14px] text-black">
+              <span>
+                {t(
+                  "farmer.calendar.harvest_prefix",
+                  { window: harvestWindow },
+                  `Harvest: ${harvestWindow}`,
+                )}
+              </span>
+            </div>
+          )}
+        </div>
+      </div>
+
+      <div className="border-t border-[var(--hw-neutral-100)] pt-3">
+        <button
+          type="button"
+          onClick={onToggle}
+          aria-expanded={isExpanded}
+          className="w-full flex items-center gap-1.5 text-left text-[14px] font-semibold text-[var(--hw-green-700)] hover:text-[var(--hw-green-800)] transition-colors"
+        >
+          <span>
+            {t("farmer.calendar.assessment_details_title", {}, "View detailed factors")}
+          </span>
+          <ArrowRight className="w-4 h-4 flex-shrink-0 text-[var(--hw-green-700)]" />
+        </button>
+
+        {isExpanded && (
+          <div className="mt-3 space-y-2.5 pt-0.5 text-[14px]">
+            {ADVISORY_FACTORS.map(({ key, labelKey, fallbackLabel, module, Icon }) => {
+              const factor = factorEvidence[key];
+              const label = t(labelKey, {}, fallbackLabel);
+              const classification = factor?.status === "available"
+                ? factor.classification || t("farmer.calendar.advisory_unavailable", {}, "Unavailable")
+                : t("farmer.calendar.advisory_unavailable", {}, "Unavailable");
+              const condition = resolveFactorCondition(
+                module,
+                factor?.classification,
+                "",
+                factor?.reason || "",
+              );
+              const colorClass = factor?.status === "available"
+                ? condition.colorClass
+                : "text-[var(--hw-neutral-500)]";
+              return (
+                <div key={key} className="flex items-start gap-2.5">
+                  <Icon className={`w-4 h-4 flex-shrink-0 mt-0.5 ${colorClass}`} />
+                  <div className="leading-snug text-black">
+                    <p>
+                      <span className="font-semibold text-black">{label}</span>
+                      {" · "}
+                      <span>{classification}</span>
+                    </p>
+                    {factor?.reason && (
+                      <p className="text-[12px] text-[var(--hw-neutral-700)] mt-0.5">
+                        {factor.reason}
+                      </p>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+
+            {riskIndicators.length > 0 && (
+              <p className="text-[13px] text-amber-800 leading-snug">
+                <span className="font-semibold">
+                  {t("farmer.calendar.risk_indicators", {}, "Risk indicators")}:
+                </span>{" "}
+                {riskIndicators.map(({ label, factor }) => `${label} (${factor.classification})`).join(", ")}
+              </p>
+            )}
+
+            <div className="pt-1.5">
+              <button
+                type="button"
+                onClick={() =>
+                  navigate("/farmer/market/factors", {
+                    state: {
+                      commodityId: item.commodity_id,
+                      commodityName: item.commodity_name,
+                      plantingDate: item.candidate_date,
+                      expectedHarvestDate: item.harvest_window_end,
+                      backPath: "/farmer/market",
+                      backLabel: t("nav.market", {}, "Market"),
+                      breadcrumbs: [
+                        { label: t("nav.market", {}, "Market"), path: "/farmer/market" },
+                        { label: item.commodity_name },
+                        { label: t("farmer.advisory.detailed_factors_title", {}, "Detailed Factors") },
+                      ],
+                    },
+                  })
+                }
+                className="inline-flex items-center gap-1.5 text-[14px] font-semibold text-[var(--hw-green-700)] hover:text-[var(--hw-green-800)] transition-colors"
+              >
+                {t("farmer.calendar.view_detailed_factors", {}, "View detailed factors")}
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+    </article>
+  );
+}
+
+const SelectedDateDetails = ({
+  year,
+  month,
+  day,
+  markers = {},
+  onClose,
+  t,
+}) => {
+  const navigate = useNavigate();
+  const { langCode } = useLanguage();
   const currentLang = langCode || "ceb";
   const rawMonthName = MONTH_NAMES[month - 1];
   const localizedMonth = t(`farmer.calendar.months.${rawMonthName.toLowerCase()}`, {}, rawMonthName);
@@ -511,13 +742,16 @@ const SelectedDateDetails = ({ year, month, day, markers = {}, onClose }) => {
   const hasWeather = Boolean(weather || weatherInfo);
   const hasMarketEvent = Boolean(hasEvent || isPayday || eventName);
 
-  const activeCardCount = (hasCrop ? 1 : 0) + (hasWeather ? 1 : 0) + (hasMarketEvent ? 1 : 0);
+  const activeCardCount =
+    (hasCrop ? 1 : 0) +
+    (hasWeather ? 1 : 0) +
+    (hasMarketEvent ? 1 : 0);
 
   const gridCls = activeCardCount <= 1
     ? "grid grid-cols-1"
     : activeCardCount === 2
     ? "grid grid-cols-1 md:grid-cols-2 gap-3"
-    : "grid grid-cols-1 md:grid-cols-3 gap-3.5";
+    : "grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3.5";
 
   return (
     <div className="bg-white rounded-2xl border border-[var(--hw-neutral-200)] shadow-[var(--shadow-xs)] p-4 sm:p-5 space-y-3.5 transition-all animate-fadeIn">
@@ -672,9 +906,14 @@ function RecommendationPage() {
   const [searchParams] = useSearchParams();
   const queryClient = useQueryClient();
   const { t, langCode } = useLanguage();
-  const [viewYear, setViewYear] = useState(new Date().getFullYear());
-  const [viewMonth, setViewMonth] = useState(new Date().getMonth() + 1);
+  const [viewYear, setViewYear] = useState(() => Number(manilaTodayParts().year));
+  const [viewMonth, setViewMonth] = useState(() => Number(manilaTodayParts().month));
   const [selectedDay, setSelectedDay] = useState(null);
+  const [classificationFilter, setClassificationFilter] = useState("all");
+  const [commodityFilter, setCommodityFilter] = useState("all");
+  const [varietyFilter, setVarietyFilter] = useState("all");
+  const [expandedAdvisoryId, setExpandedAdvisoryId] = useState(null);
+  const initializedAdvisoryExpansion = useRef(false);
 
   // Highlight requested crop briefly (e.g. from notification click)
   const highlightParam =
@@ -682,9 +921,6 @@ function RecommendationPage() {
     searchParams.get("commodity") ||
     searchParams.get("commodity_id");
   const [highlightedCropId, setHighlightedCropId] = useState(highlightParam);
-
-  // Accordion state for Good crops: first item expanded by default (matching Image 3)
-  const [expandedCropId, setExpandedCropId] = useState(highlightParam || "COM-0004");
 
   // 3-second temporary highlight timer
   useEffect(() => {
@@ -703,6 +939,10 @@ function RecommendationPage() {
     staleTime: 1000 * 60 * 5,
     initialData: () => queryClient.getQueryData(["farmer", "profile"]) || queryClient.getQueryData(["dashboard", "profile"]),
   });
+  const preferredCrops = useMemo(
+    () => profileData?.preferred_crops || profileData?.preferredCrops || [],
+    [profileData],
+  );
   const weatherLat = profileData?.latitude ?? DAVAO_CITY_FALLBACK_COORDINATES.latitude;
   const weatherLon = profileData?.longitude ?? DAVAO_CITY_FALLBACK_COORDINATES.longitude;
 
@@ -722,31 +962,24 @@ function RecommendationPage() {
   // Use normalized farmer crop plans
   const { crops: cropPlansData = [], loading: plansLoading } = useCrops();
 
-  // Monthly crop recommendations
-  const formattedRefMonth = `${viewYear}-${String(viewMonth).padStart(2, "0")}-01`;
-  const { data: recommendationsData, isLoading: recommendationsLoading, isError: recommendationsError, fetchStatus: recommendationsFetchStatus } = useQuery({
-    queryKey: monthlyRecommendationsKey(formattedRefMonth),
-    queryFn: () => fetchMonthlyRecommendations(formattedRefMonth),
-    staleTime: 1000 * 60 * 30,
-    refetchOnMount: refetchOnMountIfOnline(true),
+  // The server reassesses all active commodity-variety combinations on every refresh.
+  const evaluationDate = currentPlantingEvaluationDate();
+  const {
+    data: recommendationsData,
+    isLoading: recommendationsLoading,
+    isError: recommendationsError,
+  } = useQuery({
+    queryKey: plantingOpportunitiesKey(evaluationDate),
+    queryFn: fetchPlantingOpportunities,
+    staleTime: 1000 * 60 * 5,
+    refetchOnMount: refetchOnMountIfOnline("always"),
+    refetchOnWindowFocus: "always",
+    refetchInterval: 1000 * 60 * 30,
   });
 
-  const rawRecommendations = useMemo(() => {
-    if (recommendationsData?.items?.length) return recommendationsData.items;
-    if (typeof navigator !== "undefined" && navigator.onLine !== false) return recommendationsData?.items ?? [];
-    const cached = queryClient.getQueryData(["market", "monthly-recommendations"])
-      || queryClient.getQueryData(["recommendations", "list"]);
-    if (cached?.items?.length) return cached.items;
-    return (queryClient.getQueryData(["dashboard", "recommendations"]) || []).map((rec) => ({
-      commodity_id: rec.id,
-      commodity_name: rec.name,
-      advisory_category: rec.advisoryCategory || "Recommended",
-    }));
-  }, [recommendationsData, queryClient, recommendationsError, recommendationsFetchStatus]);
-
-  const preferredCrops = useMemo(() => {
-    return profileData?.preferred_crops || profileData?.preferredCrops || [];
-  }, [profileData]);
+  const displayableRecommendations = useMemo(() => {
+    return (recommendationsData?.items || []).filter(isDisplayableAdvisory);
+  }, [recommendationsData]);
 
   // Weather forecast — fills the calendar's daily weather note + icons
   const { data: weatherData } = useQuery({
@@ -762,141 +995,119 @@ function RecommendationPage() {
   });
 
   const weatherForecastList = useMemo(
-    () => (Array.isArray(weatherData) ? weatherData : weatherData?.daily_forecasts || []),
+    () => firstFourteenWeatherForecasts(weatherData),
     [weatherData]
   );
 
   // Build calendar data from cached data
   const calendarData = useMemo(
-    () => ({ [monthKey(viewYear, viewMonth)]: buildCalendarMarkers(rawMarketEvents, cropPlansData, weatherForecastList, viewYear, viewMonth) }),
-    [rawMarketEvents, cropPlansData, weatherForecastList, viewYear, viewMonth]
+    () => ({
+      [monthKey(viewYear, viewMonth)]: addOpportunityMarkers(
+        buildCalendarMarkers(rawMarketEvents, cropPlansData, weatherForecastList, viewYear, viewMonth),
+        displayableRecommendations,
+        viewYear,
+        viewMonth,
+      ),
+    }),
+    [rawMarketEvents, cropPlansData, weatherForecastList, displayableRecommendations, viewYear, viewMonth]
   );
 
   const key = monthKey(viewYear, viewMonth);
   const dayMarkers = calendarData[key] ?? {};
   const rawMonthName = MONTH_NAMES[viewMonth - 1];
-  const rawMonthShort = MONTH_SHORT_NAMES[viewMonth - 1];
   const localizedMonth = t(`farmer.calendar.months.${rawMonthName.toLowerCase()}`, {}, rawMonthName);
   const selMarkers = selectedDay !== null ? dayMarkers[selectedDay] ?? null : null;
+  const advisoryDate = selectedDay !== null
+    ? `${viewYear}-${String(viewMonth).padStart(2, "0")}-${String(selectedDay).padStart(2, "0")}`
+    : recommendationsData?.evaluation_date || evaluationDate;
+  const [advisoryYear, advisoryMonth, advisoryDay] = advisoryDate.split("-");
+  const advisoryMonthName = MONTH_NAMES[Number(advisoryMonth) - 1];
+  const advisoryMonthLabel = advisoryMonthName
+    ? t(`farmer.calendar.months.${advisoryMonthName.toLowerCase()}`, {}, advisoryMonthName)
+    : "";
+  const advisoryDateLabel = advisoryMonthLabel
+    ? `${advisoryMonthLabel} ${advisoryDay}, ${advisoryYear}`
+    : advisoryDate;
+  const plantingAdvisoriesTitle = t(
+    "farmer.calendar.planting_advisories_for",
+    { date: advisoryDateLabel },
+    `Planting Advisories for ${advisoryDateLabel}`,
+  );
 
-  // Filter ONLY Recommended crops for the "Good crops to plant" section (Top 10 commodities only)
-  const recommendedCrops = useMemo(() => {
-    const list = rawRecommendations.filter((rec) => {
-      if (rec.advisory_category !== "Recommended") return false;
-      const cname = rec.commodity_name || rec.commodityName;
-      const cid = rec.commodity_id || rec.commodityId;
-      if (rec.is_top10 !== undefined && !rec.is_top10) return false;
-      if (rec.isTop10 !== undefined && !rec.isTop10) return false;
-      return isHWCommodity(cname) || isHWCommodity(cid);
+  const commodityOptions = useMemo(() => {
+    const options = new Map();
+    displayableRecommendations.forEach((item) => {
+      if (item.commodity_id) {
+        options.set(item.commodity_id, item.commodity_name || item.commodity_id);
+      }
     });
+    return Array.from(options, ([id, name]) => ({ id, name }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+  }, [displayableRecommendations]);
 
-    // Deduplicate by commodity name or base id
-    const seen = new Set();
-    const result = [];
-
-    for (const rec of list) {
-      const cid = rec.commodity_id;
-      const cname = rec.commodity_name || rec.commodityId || "Crop";
-      if (!isHWCommodity(cname) && !isHWCommodity(cid)) continue;
-      if (seen.has(cname)) continue;
-      seen.add(cname);
-
-      const profile = DEFAULT_RECOMMENDED_PROFILES[cid] || {};
-      const startMonthIndex = rec.planting_window_start ? new Date(rec.planting_window_start).getMonth() : null;
-      const startMonthName = startMonthIndex != null ? MONTH_NAMES[startMonthIndex] : null;
-      const startMonthLocalized = startMonthName ? t(`farmer.calendar.months.${startMonthName.toLowerCase()}`, {}, startMonthName) : localizedMonth;
-      const startDay = rec.planting_window_start ? new Date(rec.planting_window_start).getDate() : 1;
-      const endDay = rec.planting_window_end ? new Date(rec.planting_window_end).getDate() : 20;
-
-      const plantWindowStr = rec.planting_window_start && rec.planting_window_end
-        ? `${startMonthLocalized} ${startDay}–${endDay}`
-        : profile.plantWindow
-        ? profile.plantWindow(localizedMonth)
-        : `${localizedMonth} 1–20`;
-
-      const harvestMonthIndex = rec.harvest_window_start ? new Date(rec.harvest_window_start).getMonth() : null;
-      const harvestMonthName = harvestMonthIndex != null ? MONTH_NAMES[harvestMonthIndex] : null;
-      const harvestMonthLocalized = harvestMonthName
-        ? t(`farmer.calendar.months.${harvestMonthName.toLowerCase()}`, {}, harvestMonthName)
-        : profile.harvestWindow
-        ? profile.harvestWindow(rawMonthName, t)
-        : t("farmer.calendar.months.november", {}, "November");
-
-      const harvestWindowStr = harvestMonthLocalized;
-
-      const fallbackWeatherNote = rec.weather_risk_level === "severe"
-        ? (t("farmer.weather.insight_severe", { crop_name: cname }) !== "farmer.weather.insight_severe" ? t("farmer.weather.insight_severe", { crop_name: cname }) : t("farmer.factors.weather.insight_severe", { crop_name: cname }, "Severe weather conditions expected; postpone planting."))
-        : rec.weather_risk_level === "caution"
-        ? (t("farmer.weather.insight_caution", { crop_name: cname }) !== "farmer.weather.insight_caution" ? t("farmer.weather.insight_caution", { crop_name: cname }) : t("farmer.factors.weather.insight_caution", { crop_name: cname }, "Mixed conditions; monitor weather carefully."))
-        : (t("farmer.weather.insight_suitable", { crop_name: cname }) !== "farmer.weather.insight_suitable" ? t("farmer.weather.insight_suitable", { crop_name: cname }) : t("farmer.factors.weather.insight_suitable", { crop_name: cname }, "Conditions suitable for planting."));
-
-      // Factor text always comes from the stored recommendation row so the
-      // calendar shows the current factors. The old hardcoded per-crop copy
-      // (DEFAULT_RECOMMENDED_PROFILES.factors) must never override real data.
-      const factors = {
-        price: rec.price_outlook
-          ? t("farmer.calendar.factor_price_outlook", { level: rec.price_outlook }, `Price outlook: ${rec.price_outlook}.`)
-          : t("farmer.calendar.factor_price_stable", {}, "Stable market price trend."),
-        supply: rec.arrival_pressure
-          ? t("farmer.calendar.factor_arrival_pressure", { level: rec.arrival_pressure }, `Arrival pressure: ${rec.arrival_pressure}.`)
-          : t("farmer.calendar.factor_arrival_moderate", {}, "Moderate supply pressure."),
-        production: t(
-          "farmer.calendar.factor_production_level",
-          { harvest_month: harvestWindowStr, level: rec.historical_seasonal_production_level || "moderate" },
-          `Seasonal production around ${harvestWindowStr}: ${rec.historical_seasonal_production_level || "moderate"}.`
-        ),
-        weather: fallbackWeatherNote,
-      };
-
-      const factorLevels = {
-        price: rec.price_outlook || "favorable",
-        supply: rec.arrival_pressure || "favorable",
-        production: rec.historical_seasonal_production_level || "upper_middle",
-        weather: rec.weather_risk_level || "favorable",
-      };
-
-      // Prefer the structured summary only when it actually localized; otherwise
-      // use the raw-English localizer, then the profile/canned-phrase fallback.
-      const summaryText = recommendationSummary(rec, t);
-      const localizedExplanation = localizeRecommendationExplanation(rec, t);
-      const priceOutlookText =
-        (summaryText && summaryText !== rec.explanation ? summaryText : localizedExplanation) ||
-        profile.priceOutlookText ||
-        (cid === "COM-0004" ? t("farmer.calendar.price_outlook_rise", {}, "Price may rise soon") : t("farmer.calendar.price_outlook_profit", {}, "Good estimated profit"));
-
-      result.push({
-        id: cid,
-        name: cname,
-        varietyCount: profile.varietyCount || t("farmer.calendar.variety_count_single", {}, "1 variety"),
-        priceOutlookText,
-        bestVariety: profile.bestVariety || rec.bestVariety || rec.commodity_variety || rec.commodityVariety || rec.variety || null,
-        plantWindow: plantWindowStr,
-        harvestWindow: harvestWindowStr,
-        factors,
-        factorLevels,
-      });
-    }
-
-    return sortWithPreferredFirst(result, preferredCrops);
-  }, [rawRecommendations, rawMonthName, rawMonthShort, localizedMonth, recommendationsLoading, t, preferredCrops]);
-
-  // Auto-scroll and expand accordion for highlighted crop
-  useEffect(() => {
-    if (!highlightedCropId || recommendedCrops.length === 0) return;
-    const targetCrop = recommendedCrops.find(
-      (c) =>
-        c.id === highlightedCropId ||
-        c.name.toLowerCase() === highlightedCropId.toLowerCase() ||
-        highlightedCropId.toLowerCase().includes(c.name.toLowerCase())
+  const varietyOptions = useMemo(() => {
+    const varieties = new Set(
+      displayableRecommendations
+        .filter((item) => commodityFilter === "all" || item.commodity_id === commodityFilter)
+        .map((item) => item.commodity_variety || "__unspecified__"),
     );
-    if (targetCrop) {
-      setExpandedCropId(targetCrop.id);
-      const el = document.getElementById(`recommended-crop-${targetCrop.id}`);
+    return Array.from(varieties).sort((a, b) => a.localeCompare(b));
+  }, [displayableRecommendations, commodityFilter]);
+
+  const advisoriesForDate = useMemo(
+    () => displayableRecommendations.filter((item) => item.candidate_date === advisoryDate),
+    [displayableRecommendations, advisoryDate],
+  );
+
+  const filteredAdvisories = useMemo(() => {
+    return advisoriesForDate
+      .filter((item) => {
+        const category = item.advisory_category;
+        const variety = item.commodity_variety || "__unspecified__";
+        return (
+          (classificationFilter === "all" || category === classificationFilter) &&
+          (commodityFilter === "all" || item.commodity_id === commodityFilter) &&
+          (varietyFilter === "all" || variety === varietyFilter)
+        );
+      })
+      .sort((a, b) =>
+        ADVISORY_CATEGORY_ORDER.indexOf(a.advisory_category) -
+          ADVISORY_CATEGORY_ORDER.indexOf(b.advisory_category) ||
+        (a.commodity_name || "").localeCompare(b.commodity_name || "") ||
+        (a.commodity_variety || "").localeCompare(b.commodity_variety || ""),
+      );
+  }, [
+    advisoriesForDate,
+    classificationFilter,
+    commodityFilter,
+    varietyFilter,
+  ]);
+
+  useEffect(() => {
+    if (initializedAdvisoryExpansion.current || displayableRecommendations.length === 0) return;
+    const firstAdvisory =
+      displayableRecommendations.find((item) => item.commodity_id === "COM-0004") ||
+      displayableRecommendations[0];
+    setExpandedAdvisoryId(firstAdvisory.id);
+    initializedAdvisoryExpansion.current = true;
+  }, [displayableRecommendations]);
+
+  // Auto-scroll to an advisory matching a linked crop.
+  useEffect(() => {
+    if (!highlightedCropId || displayableRecommendations.length === 0) return;
+    const target = displayableRecommendations.find(
+      (item) =>
+        item.commodity_id === highlightedCropId ||
+        (item.commodity_name || "").toLowerCase() === highlightedCropId.toLowerCase()
+    );
+    if (target) {
+      setExpandedAdvisoryId(target.id);
+      const el = document.getElementById(`planting-advisory-${target.id}`);
       if (el) {
         el.scrollIntoView({ behavior: "smooth", block: "center" });
       }
     }
-  }, [highlightedCropId, recommendedCrops]);
+  }, [highlightedCropId, displayableRecommendations]);
 
   const prevMonth = () => {
     if (viewMonth === 1) {
@@ -915,10 +1126,6 @@ function RecommendationPage() {
   };
 
   const handleSelectDay = (day) => setSelectedDay((d) => (d === day ? null : day));
-
-  const toggleAccordion = (cropId) => {
-    setExpandedCropId((prev) => (prev === cropId ? null : cropId));
-  };
 
   const loading = eventsLoading && plansLoading;
 
@@ -993,26 +1200,46 @@ function RecommendationPage() {
           />
 
           {/* Legend matching weather cards, events, and crop milestones */}
-          <div className="flex flex-wrap items-center gap-3.5 sm:gap-5 mt-3.5 pt-2.5 border-t border-[var(--hw-neutral-100)] text-[11px] sm:text-[12px] text-black">
-            <div className="flex items-center gap-1.5">
-              <span className="text-[14px] sm:text-[15px] leading-none select-none flex-shrink-0" role="img" aria-label="light rain">🌦️</span>
-              <span>{t("farmer.calendar.legend.light_rain", {}, "Light rain")}</span>
+          <div className="mt-3.5 pt-2.5 border-t border-[var(--hw-neutral-100)] space-y-2 text-[11px] sm:text-[12px] text-black">
+            <div className="flex flex-wrap items-center gap-3.5 sm:gap-5">
+              <div className="flex items-center gap-1.5">
+                <span className="text-[14px] sm:text-[15px] leading-none select-none flex-shrink-0" role="img" aria-label="light rain">🌦️</span>
+                <span>{t("farmer.calendar.legend.light_rain", {}, "Light rain")}</span>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <span className="text-[14px] sm:text-[15px] leading-none select-none flex-shrink-0" role="img" aria-label="heavy rain">⛈️</span>
+                <span>{t("farmer.calendar.legend.heavy_rain", {}, "Heavy rain")}</span>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <span className="text-[14px] sm:text-[15px] leading-none select-none flex-shrink-0" role="img" aria-label="hot days">☀️</span>
+                <span>{t("farmer.calendar.legend.hot_days", {}, "Hot days")}</span>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <span className="text-[14px] sm:text-[15px] leading-none select-none flex-shrink-0" role="img" aria-label="events">📅</span>
+                <span>{t("farmer.calendar.legend.events", {}, "Mga Events")}</span>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <span className="text-[14px] sm:text-[15px] leading-none select-none flex-shrink-0" role="img" aria-label="crop schedule">🌱</span>
+                <span>{t("farmer.calendar.legend.crop_schedule", {}, "Iskedyul sa tanom")}</span>
+              </div>
             </div>
-            <div className="flex items-center gap-1.5">
-              <span className="text-[14px] sm:text-[15px] leading-none select-none flex-shrink-0" role="img" aria-label="heavy rain">⛈️</span>
-              <span>{t("farmer.calendar.legend.heavy_rain", {}, "Heavy rain")}</span>
-            </div>
-            <div className="flex items-center gap-1.5">
-              <span className="text-[14px] sm:text-[15px] leading-none select-none flex-shrink-0" role="img" aria-label="hot days">☀️</span>
-              <span>{t("farmer.calendar.legend.hot_days", {}, "Hot days")}</span>
-            </div>
-            <div className="flex items-center gap-1.5">
-              <span className="text-[14px] sm:text-[15px] leading-none select-none flex-shrink-0" role="img" aria-label="events">📅</span>
-              <span>{t("farmer.calendar.legend.events", {}, "Mga Events")}</span>
-            </div>
-            <div className="flex items-center gap-1.5">
-              <span className="text-[14px] sm:text-[15px] leading-none select-none flex-shrink-0" role="img" aria-label="crop schedule">🌱</span>
-              <span>{t("farmer.calendar.legend.crop_schedule", {}, "Iskedyul sa tanom")}</span>
+            <div
+              role="group"
+              aria-label="Planting advisory indicators"
+              className="flex flex-wrap items-center gap-3.5 sm:gap-5"
+            >
+              <div className="flex items-center gap-1.5">
+                <span className="w-2 h-2 rounded-full bg-green-600" aria-hidden="true" />
+                <span>{t("farmer.calendar.advisory_recommended", {}, "Recommended")}</span>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <span className="w-2 h-2 rounded-full bg-amber-500" aria-hidden="true" />
+                <span>{t("farmer.calendar.advisory_caution", {}, "Proceed with Caution")}</span>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <span className="w-2 h-2 rounded-full bg-red-600" aria-hidden="true" />
+                <span>{t("farmer.calendar.advisory_avoid", {}, "Avoid for Now")}</span>
+              </div>
             </div>
           </div>
         </div>
@@ -1025,16 +1252,19 @@ function RecommendationPage() {
             day={selectedDay}
             markers={selMarkers || {}}
             onClose={() => setSelectedDay(null)}
+            t={t}
           />
         )}
       </section>
 
-      {/* ── 3. Good crops to plant in [Month] (Image 3) ── */}
-      <section className="space-y-2.5">
+      {/* ── 3. Rolling planting advisories ── */}
+      {(recommendationsLoading || recommendationsError || advisoriesForDate.length > 0) && <section className="space-y-2.5">
         <div className="flex items-center justify-between gap-3">
-          <h2 className="text-[15px] font-bold text-black leading-tight">
-            {t("farmer.calendar.good_crops_month_title", { month: localizedMonth }, `Good crops to plant in ${localizedMonth}`)}
-          </h2>
+          <div>
+            <h2 className="text-[15px] font-bold text-black leading-tight">
+              {plantingAdvisoriesTitle}
+            </h2>
+          </div>
           <button
             type="button"
             onClick={() => navigate("/farmer/prices")}
@@ -1044,175 +1274,98 @@ function RecommendationPage() {
           </button>
         </div>
 
-        <div className="space-y-3">
-          {recommendationsLoading ? (
-            <>
-              <Skeleton className="h-28 rounded-2xl" />
-              <Skeleton className="h-28 rounded-2xl" />
-            </>
-          ) : recommendedCrops.length === 0 ? (
-            <div className="bg-white rounded-2xl border border-[var(--hw-neutral-200)] shadow-[var(--shadow-xs)] p-5 text-center space-y-1">
-              <p className="text-[14px] font-bold text-black">
-                {t("farmer.calendar.empty_recommendations_title", {}, "No crop recommendations available yet.")}
-              </p>
-              <p className="text-[14px] text-black">
-                {t("farmer.calendar.empty_recommendations_helper", {}, "There is not enough data yet to provide a recommendation for this month.")}
-              </p>
-            </div>
-          ) : null}
-          {recommendedCrops.map((crop) => {
-            const isExpanded = expandedCropId === crop.id;
-            const isHighlighted = Boolean(
-              highlightedCropId &&
-                (crop.id === highlightedCropId ||
-                  crop.name.toLowerCase() === highlightedCropId.toLowerCase() ||
-                  highlightedCropId.toLowerCase().includes(crop.name.toLowerCase()))
-            );
-            return (
-              <div
-                key={crop.id}
-                id={`recommended-crop-${crop.id}`}
-                className={`bg-white rounded-2xl border p-4 space-y-3 transition-all duration-700 ease-out ${
-                  isHighlighted
-                    ? "bg-[var(--hw-green-50)] border-[var(--hw-neutral-200)] shadow-[var(--shadow-xs)]"
-                    : "border-[var(--hw-neutral-200)] shadow-[var(--shadow-xs)]"
-                }`}
-              >
-                {/* Crop Top Info */}
-                <div className="flex items-start gap-3.5">
-                  <CommodityIllustration
-                    commodityId={crop.id}
-                    commodityName={crop.name}
-                    baseName={crop.name}
-                    className="w-11 h-11 flex-shrink-0 mt-0.5"
-                  />
-                  <div className="flex-1 min-w-0 space-y-1">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <h3 className="text-[15px] font-bold text-black">
-                        {crop.name}
-                      </h3>
-                      <span className="text-[14px] text-black font-medium">
-                        {crop.varietyCount}
-                      </span>
-                      {isPreferredCrop(crop, preferredCrops) && (
-                        <PreferredStar className="w-4 h-4 text-amber-500" />
-                      )}
-                    </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+          <label className="min-w-0 space-y-1 text-xs font-medium text-[var(--hw-neutral-700)]">
+            {t("farmer.calendar.filter_classification", {}, "Advisory classification")}
+            <select
+              aria-label={t("farmer.calendar.filter_classification", {}, "Advisory classification")}
+              value={classificationFilter}
+              onChange={(event) => setClassificationFilter(event.target.value)}
+              className="w-full min-w-0 rounded-lg border border-[var(--hw-neutral-300)] bg-white px-2.5 py-2 text-sm text-black"
+            >
+              <option value="all">{t("farmer.calendar.filter_all", {}, "All classifications")}</option>
+              <option value="Recommended">{t("farmer.calendar.advisory_recommended", {}, "Recommended")}</option>
+              <option value="Proceed with Caution">{t("farmer.calendar.advisory_caution", {}, "Proceed with Caution")}</option>
+              <option value="Avoid for Now">{t("farmer.calendar.advisory_avoid", {}, "Avoid for Now")}</option>
+            </select>
+          </label>
 
-                    <p className="text-[14px] text-black leading-snug">
-                      {crop.priceOutlookText}
-                    </p>
+          <label className="min-w-0 space-y-1 text-xs font-medium text-[var(--hw-neutral-700)]">
+            {t("farmer.calendar.filter_commodity", {}, "Commodity")}
+            <select
+              aria-label={t("farmer.calendar.filter_commodity", {}, "Commodity")}
+              value={commodityFilter}
+              onChange={(event) => {
+                setCommodityFilter(event.target.value);
+                setVarietyFilter("all");
+              }}
+              className="w-full min-w-0 rounded-lg border border-[var(--hw-neutral-300)] bg-white px-2.5 py-2 text-sm text-black"
+            >
+              <option value="all">{t("farmer.calendar.filter_all_commodities", {}, "All commodities")}</option>
+              {commodityOptions.map((option) => (
+                <option key={option.id} value={option.id}>{option.name}</option>
+              ))}
+            </select>
+          </label>
 
-                    {crop.bestVariety && (
-                      <p className="text-[14px] font-semibold text-[var(--hw-green-700)]">
-                        {t("farmer.calendar.good_variety_prefix", { variety: crop.bestVariety }, `Good variety: ${crop.bestVariety}`)}
-                      </p>
-                    )}
-
-                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[14px] text-black">
-                      <span>{t("farmer.calendar.plant_prefix", { window: crop.plantWindow }, `Plant: ${crop.plantWindow}`)}</span>
-                      <span>{t("farmer.calendar.harvest_prefix", { window: crop.harvestWindow }, `Harvest: ${crop.harvestWindow}`)}</span>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Accordion: Why this is a good crop this month */}
-                <div className="border-t border-[var(--hw-neutral-100)] pt-3">
-                  <button
-                    type="button"
-                    onClick={() => toggleAccordion(crop.id)}
-                    className="w-full flex items-center justify-between text-left text-[14px] font-semibold text-[var(--hw-green-700)] hover:text-[var(--hw-green-800)] transition-colors"
-                  >
-                    <span>{t("farmer.calendar.why_good_crop_title", {}, "Why this is a good crop this month")}</span>
-                    {isExpanded ? (
-                      <ChevronUp className="w-4 h-4 flex-shrink-0 text-[var(--hw-green-700)]" />
-                    ) : (
-                      <ChevronDown className="w-4 h-4 flex-shrink-0 text-[var(--hw-green-700)]" />
-                    )}
-                  </button>
-
-                  {isExpanded && (() => {
-                    const priceCond = resolveFactorCondition("price", crop.factorLevels?.price, "", crop.factors?.price);
-                    const supplyCond = resolveFactorCondition("supply", crop.factorLevels?.supply, "", crop.factors?.supply);
-                    const productionCond = resolveFactorCondition("production", crop.factorLevels?.production, "", crop.factors?.production);
-                    const weatherCond = resolveFactorCondition("weather", crop.factorLevels?.weather, "", crop.factors?.weather);
-                    return (
-                      <div className="mt-3 space-y-2.5 pt-0.5 text-[14px]">
-                        <div className="flex items-start gap-2.5">
-                          <Banknote className={`w-4 h-4 flex-shrink-0 mt-0.5 ${priceCond.colorClass}`} />
-                          <p className="leading-snug text-black">
-                            <span className="font-semibold text-black">
-                              {t("farmer.calendar.factor_price", {}, "Price")}
-                            </span>{" "}
-                            · {crop.factors?.price}
-                          </p>
-                        </div>
-
-                        <div className="flex items-start gap-2.5">
-                          <Package className={`w-4 h-4 flex-shrink-0 mt-0.5 ${supplyCond.colorClass}`} />
-                          <p className="leading-snug text-black">
-                            <span className="font-semibold text-black">
-                              {t("farmer.calendar.factor_supply", {}, "Supply")}
-                            </span>{" "}
-                            · {crop.factors?.supply}
-                          </p>
-                        </div>
-
-                        <div className="flex items-start gap-2.5">
-                          <Leaf className={`w-4 h-4 flex-shrink-0 mt-0.5 ${productionCond.colorClass}`} />
-                          <p className="leading-snug text-black">
-                            <span className="font-semibold text-black">
-                              {t("farmer.calendar.factor_production", {}, "Production")}
-                            </span>{" "}
-                            · {crop.factors?.production}
-                          </p>
-                        </div>
-
-                        <div className="flex items-start gap-2.5">
-                          <Cloud className={`w-4 h-4 flex-shrink-0 mt-0.5 ${weatherCond.colorClass}`} />
-                          <p className="leading-snug text-black">
-                            <span className="font-semibold text-black">
-                              {t("farmer.calendar.factor_weather", {}, "Weather")}
-                            </span>{" "}
-                            · {crop.factors?.weather}
-                          </p>
-                        </div>
-
-                        <div className="pt-1.5">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              navigate("/farmer/market/factors", {
-                                state: {
-                                  commodityId: crop.id,
-                                  commodityName: crop.name,
-                                  plantingDate: crop.plantingDate || crop.plantWindow,
-                                  expectedHarvestDate: crop.harvestDate || crop.harvestWindow,
-                                  backPath: "/farmer/market",
-                                  backLabel: t("nav.market", {}, "Market"),
-                                  breadcrumbs: [
-                                    { label: t("nav.market", {}, "Market"), path: "/farmer/market" },
-                                    { label: crop.name },
-                                    { label: t("farmer.advisory.detailed_factors_title", {}, "Detailed Factors") },
-                                  ],
-                                },
-                              })
-                            }
-                            className="inline-flex items-center gap-1.5 text-[14px] font-semibold text-[var(--hw-green-700)] hover:text-[var(--hw-green-800)] transition-colors"
-                          >
-                            {t("farmer.calendar.view_detailed_factors", {}, "View detailed factors")}
-                            <ArrowRight className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      </div>
-                    );
-                  })()}
-                </div>
-              </div>
-            );
-          })}
+          <label className="min-w-0 space-y-1 text-xs font-medium text-[var(--hw-neutral-700)]">
+            {t("farmer.calendar.filter_variety", {}, "Variety")}
+            <select
+              aria-label={t("farmer.calendar.filter_variety", {}, "Variety")}
+              value={varietyFilter}
+              onChange={(event) => setVarietyFilter(event.target.value)}
+              className="w-full min-w-0 rounded-lg border border-[var(--hw-neutral-300)] bg-white px-2.5 py-2 text-sm text-black"
+            >
+              <option value="all">{t("farmer.calendar.filter_all_varieties", {}, "All varieties")}</option>
+              {varietyOptions.map((variety) => (
+                <option key={variety} value={variety}>
+                  {variety === "__unspecified__"
+                    ? t("farmer.calendar.variety_unspecified", {}, "Unspecified variety")
+                    : variety}
+                </option>
+              ))}
+            </select>
+          </label>
         </div>
-      </section>
+
+        {recommendationsLoading ? (
+          <div className="bg-white rounded-2xl border border-[var(--hw-neutral-200)] p-4 space-y-3">
+            <Skeleton className="h-24 rounded-xl" />
+            <Skeleton className="h-24 rounded-xl" />
+          </div>
+        ) : recommendationsError ? (
+          <div role="alert" className="bg-white rounded-2xl border border-red-200 p-5 text-sm text-red-800">
+            {t("farmer.calendar.advisory_load_error", {}, "Planting advisories could not be loaded. Please try again.")}
+          </div>
+        ) : displayableRecommendations.length === 0 || filteredAdvisories.length === 0 ? (
+          null
+        ) : (
+          <div
+            role="region"
+            aria-label={plantingAdvisoriesTitle}
+            className="h-[354px] overflow-y-auto overscroll-y-contain scroll-smooth snap-y snap-mandatory space-y-3 pr-1 pb-4"
+          >
+            {filteredAdvisories.map((item) => (
+              <div id={`planting-advisory-${item.id}`} key={item.id} className="snap-start">
+                <PlantingAdvisoryCard
+                  item={item}
+                  t={t}
+                  preferredCrops={preferredCrops}
+                  isExpanded={expandedAdvisoryId === item.id}
+                  onToggle={() =>
+                    setExpandedAdvisoryId((current) => current === item.id ? null : item.id)
+                  }
+                  isHighlighted={
+                    Boolean(highlightedCropId) &&
+                    (item.commodity_id === highlightedCropId ||
+                      (item.commodity_name || "").toLowerCase() === highlightedCropId.toLowerCase())
+                  }
+                />
+              </div>
+            ))}
+          </div>
+        )}
+      </section>}
 
       {/* ── 4. Weather Note Card (Image 3) ── */}
       <section>

@@ -30,6 +30,26 @@ import {
   isSubmissionToday
 } from "./dftcSavedDatasets";
 import { DFTC_SUBMISSIONS_KEY, fetchDftcSubmissions } from "../../global/hooks/dftcWorkspaceQueries";
+import { useAuth } from "../../global/contexts/AuthContext";
+import { useNotificationEvent } from "../../global/contexts/NotificationStreamContext";
+import { isPrivilegedDftcPosition } from "../utils/positionAccess";
+
+function formatWorkflowStatusLabel(status) {
+  const s = String(status || "draft").toLowerCase();
+  if (s === "for_review") return "For Review";
+  if (s === "for_correction") return "For Correction";
+  return "Draft";
+}
+
+function formatEntryDateLabel(isoDate) {
+  try {
+    const d = new Date(isoDate + "T00:00:00");
+    if (!Number.isNaN(d.getTime())) {
+      return d.toLocaleDateString("en-PH", { month: "short", day: "numeric", year: "numeric" });
+    }
+  } catch {}
+  return isoDate || "";
+}
 
 const PAGE_SIZE = 10;
 
@@ -175,25 +195,48 @@ export default function DFTCInput() {
     refetchOnWindowFocus: false,
   });
 
+  let user = null;
+  try {
+    const auth = useAuth();
+    user = auth?.user;
+  } catch {
+    // Graceful fallback for environments without AuthProvider
+  }
+  const isPrivileged = user ? isPrivilegedDftcPosition(user) : true;
+
   // Drafts are shared server state. Local storage is only a recovery fallback
   // for an entry page that was offline, so this page must not list it as the
   // canonical draft when the API has a shared draft available.
   const { data: sharedDrafts } = useQuery({
     queryKey: ["dftc", "shared-drafts", todayStr],
     queryFn: async () => {
+      try {
+        const activeRes = await apiGet("/dftc/drafts/active");
+        const activeData = await parseResponse(activeRes);
+        if (activeData && Array.isArray(activeData.entries)) {
+          return { activeEntries: activeData.entries, price: null, arrival: null };
+        }
+      } catch {
+        // Fallback to single-day endpoints when active drafts endpoint is unavailable
+      }
       const [price, arrival] = await Promise.all([
         parseResponse(await apiGet(`/dftc/price-draft?reporting_date=${todayStr}`)),
         parseResponse(await apiGet(`/dftc/arrival-draft?reporting_date=${todayStr}`)),
       ]);
-      return { price, arrival };
+      return { activeEntries: null, price, arrival };
     },
-    staleTime: 30 * 1000,
+    staleTime: 10 * 1000,
     refetchOnMount: true,
     // The entry pages already synchronize their active draft. Keep this
     // overview poll as a low-frequency fallback and never run it in a hidden
     // tab, where several mounted queries can otherwise create a request burst.
     refetchInterval: 10000,
     refetchIntervalInBackground: false,
+  });
+
+  useNotificationEvent("DFTC_DRAFTS_UPDATED", () => {
+    queryClient.invalidateQueries({ queryKey: ["dftc", "shared-drafts"] });
+    queryClient.invalidateQueries({ queryKey: ["dftc", "active-drafts"] });
   });
 
   // Fetch compiled daily report preview for today to ensure records count matches the details view
@@ -299,10 +342,57 @@ export default function DFTCInput() {
   // Today's Draft: unsaved entries in progress
   const draftList = useMemo(() => {
     const drafts = [];
+    const activeEntries = Array.isArray(sharedDrafts?.activeEntries)
+      ? sharedDrafts.activeEntries
+      : null;
     const serverPriceDraft = sharedDrafts?.price;
     const serverArrivalDraft = sharedDrafts?.arrival;
-    const hasServerPriceDraft = Boolean(serverPriceDraft?.id && serverPriceDraft.cells?.length);
-    const hasServerArrivalDraft = Boolean(serverArrivalDraft?.id && Object.keys(serverArrivalDraft.payload?.fields || {}).length);
+
+    const hasActivePriceForToday = Boolean(
+      activeEntries?.some((e) => e.data_type === "price" && e.reporting_date === todayStr)
+    );
+    const hasActiveArrivalForToday = Boolean(
+      activeEntries?.some((e) => e.data_type === "arrival_volume" && e.reporting_date === todayStr)
+    );
+    const hasServerPriceDraft =
+      hasActivePriceForToday ||
+      Boolean(serverPriceDraft?.id && (serverPriceDraft.cells?.length || serverPriceDraft.status !== "draft"));
+    const hasServerArrivalDraft =
+      hasActiveArrivalForToday ||
+      Boolean(
+        serverArrivalDraft?.id &&
+          (Object.keys(serverArrivalDraft.payload?.fields || {}).length ||
+            Object.keys(serverArrivalDraft.payload?.tabFields?.["dftc-arrival"] || {}).length ||
+            (serverArrivalDraft.status && serverArrivalDraft.status !== "draft"))
+      );
+
+    // 0. Server-authoritative active entries (today + unfinished prior-date For Review / For Correction)
+    if (activeEntries) {
+      for (const entry of activeEntries) {
+        const isArrival = entry.data_type === "arrival_volume";
+        const repDate = entry.reporting_date || todayStr;
+        const dateFormatted = formatEntryDateLabel(repDate);
+        const wfStatus = entry.status || "draft";
+        drafts.push({
+          id: `server-${isArrival ? "arrival" : "price"}-draft-${repDate}`,
+          route: isArrival ? "/dftc/arrival-input" : "/dftc/price-input",
+          reportingDate: repDate,
+          workflowStatus: wfStatus,
+          statusLabel: formatWorkflowStatusLabel(wfStatus),
+          dataName: isArrival
+            ? `DFTC Arrival Volume — ${dateFormatted}`
+            : `DFTC Price Monitoring — ${dateFormatted}`,
+          dataType: isArrival ? "DFTC Arrival Volume" : "Daily Price Monitoring",
+          market: isArrival ? "DFTC Taboan" : "Bankerohan & DFTC Taboan",
+          submissionMethod: "Manual Input",
+          savedDate: formatWorkflowStatusLabel(wfStatus),
+          records: entry.item_count ?? 0,
+          correctionCount: entry.correction_count ?? 0,
+          encodedBy: entry.encoded_by || null,
+          draftData: { selectedDate: repDate },
+        });
+      }
+    }
 
     // 1. Check local price monitoring draft
     try {
@@ -329,11 +419,14 @@ export default function DFTCInput() {
         drafts.push({
           id: "local-price-draft",
           route: "/dftc/price-input",
+          reportingDate: priceDraft.selectedDate || todayStr,
+          workflowStatus: "draft",
+          statusLabel: "Draft",
           dataName: `DFTC Price Monitoring — ${dateFormatted}`,
           dataType: "Daily Price Monitoring",
           market: "Bankerohan & DFTC Taboan",
           submissionMethod: "Manual Input",
-          savedDate: "Unsaved Draft",
+          savedDate: "Draft",
           records: count || 1,
           draftData: priceDraft
         });
@@ -371,41 +464,55 @@ export default function DFTCInput() {
         drafts.push({
           id: "local-arrival-draft",
           route: "/dftc/arrival-input",
+          reportingDate: arrivalDraft.selectedDate || todayStr,
+          workflowStatus: "draft",
+          statusLabel: "Draft",
           dataName: `DFTC Arrival Volume — ${dateFormatted}`,
           dataType: "DFTC Arrival Volume",
           market: "DFTC Taboan",
           submissionMethod: "Manual Input",
-          savedDate: "Unsaved Draft",
+          savedDate: "Draft",
           records: count || 1,
           draftData: arrivalDraft
         });
       }
     } catch {}
 
-    if (hasServerPriceDraft) {
+    if (!activeEntries && hasServerPriceDraft) {
+      const wfStatus = serverPriceDraft.status || "draft";
       drafts.push({
         id: "server-price-draft",
         route: "/dftc/price-input",
-        dataName: `DFTC Price Monitoring — ${new Date(todayStr + "T00:00:00").toLocaleDateString("en-PH", { month: "short", day: "numeric", year: "numeric" })}`,
+        reportingDate: serverPriceDraft.reporting_date || todayStr,
+        workflowStatus: wfStatus,
+        statusLabel: formatWorkflowStatusLabel(wfStatus),
+        dataName: `DFTC Price Monitoring — ${formatEntryDateLabel(serverPriceDraft.reporting_date || todayStr)}`,
         dataType: "Daily Price Monitoring",
         market: "Bankerohan & DFTC Taboan",
         submissionMethod: "Manual Input",
-        savedDate: "Unsaved Draft",
-        records: serverPriceDraft.cells.length,
-        draftData: null,
+        savedDate: formatWorkflowStatusLabel(wfStatus),
+        records: serverPriceDraft.cells?.length || 0,
+        draftData: { selectedDate: serverPriceDraft.reporting_date || todayStr },
       });
     }
-    if (hasServerArrivalDraft) {
+    if (!activeEntries && hasServerArrivalDraft) {
+      const wfStatus = serverArrivalDraft.status || "draft";
+      const arrCount =
+        Object.keys(serverArrivalDraft.payload?.fields || {}).length ||
+        Object.keys(serverArrivalDraft.payload?.tabFields?.["dftc-arrival"] || {}).length;
       drafts.push({
         id: "server-arrival-draft",
         route: "/dftc/arrival-input",
-        dataName: `DFTC Arrival Volume — ${new Date(todayStr + "T00:00:00").toLocaleDateString("en-PH", { month: "short", day: "numeric", year: "numeric" })}`,
+        reportingDate: serverArrivalDraft.reporting_date || todayStr,
+        workflowStatus: wfStatus,
+        statusLabel: formatWorkflowStatusLabel(wfStatus),
+        dataName: `DFTC Arrival Volume — ${formatEntryDateLabel(serverArrivalDraft.reporting_date || todayStr)}`,
         dataType: "DFTC Arrival Volume",
         market: "DFTC Taboan",
         submissionMethod: "Manual Input",
-        savedDate: "Unsaved Draft",
-        records: Object.keys(serverArrivalDraft.payload?.fields || {}).length,
-        draftData: null,
+        savedDate: formatWorkflowStatusLabel(wfStatus),
+        records: arrCount,
+        draftData: { selectedDate: serverArrivalDraft.reporting_date || todayStr },
       });
     }
 
@@ -511,7 +618,7 @@ export default function DFTCInput() {
     try {
       const isPriceDraft = draft.route === "/dftc/price-input";
       const isArrivalDraft = draft.route === "/dftc/arrival-input";
-      const reportingDate = draft.draftData?.selectedDate || todayStr;
+      const reportingDate = draft.reportingDate || draft.draftData?.selectedDate || todayStr;
       if (isPriceDraft) {
         await apiDelete(`/dftc/price-draft?reporting_date=${encodeURIComponent(reportingDate)}`);
       } else if (isArrivalDraft) {
@@ -531,14 +638,25 @@ export default function DFTCInput() {
         next.add(draft.id);
         return next;
       });
-      queryClient.setQueryData(["dftc", "shared-drafts", reportingDate], (current) => {
+      queryClient.setQueryData(["dftc", "shared-drafts", todayStr], (current) => {
         if (!current) return current;
         return {
           ...current,
+          activeEntries: Array.isArray(current.activeEntries)
+            ? current.activeEntries.filter(
+                (e) =>
+                  !(
+                    e.reporting_date === reportingDate &&
+                    ((isPriceDraft && e.data_type === "price") ||
+                      (isArrivalDraft && e.data_type === "arrival_volume"))
+                  )
+              )
+            : current.activeEntries,
           ...(isPriceDraft ? { price: null } : { arrival: null }),
         };
       });
-      await queryClient.invalidateQueries({ queryKey: ["dftc", "shared-drafts", reportingDate] });
+      await queryClient.invalidateQueries({ queryKey: ["dftc", "shared-drafts"] });
+      await queryClient.invalidateQueries({ queryKey: ["dftc", "active-drafts"] });
     } catch (e) {
       remoteDeleted = false;
       console.error("Failed to delete draft:", e);
@@ -563,11 +681,20 @@ export default function DFTCInput() {
   }, []);
 
   const handleSelectDraft = (draft) => {
-    navigate(draft.route, {
+    const params = new URLSearchParams();
+    if (draft.reportingDate) params.set("date", draft.reportingDate);
+    if (!isPrivileged && draft.workflowStatus === "for_correction") {
+      params.set("filter", "needs_correction");
+    } else if (isPrivileged && draft.workflowStatus === "for_review") {
+      params.set("mode", "review");
+    }
+    const qs = params.toString();
+    navigate(`${draft.route}${qs ? `?${qs}` : ""}`, {
       state: {
         restoreDraft: true,
-        draftData: draft.draftData
-      }
+        draftData: draft.draftData,
+        reportingDate: draft.reportingDate,
+      },
     });
   };
 
@@ -680,20 +807,20 @@ export default function DFTCInput() {
         </button>
       </div>
 
-      {/* Today's Draft */}
+      {/* Today's Entry */}
       <div className="space-y-4" id="dftc-drafts-section">
         <div>
-          <h2 className="text-[16px] sm:text-[17px] font-bold text-[var(--hw-neutral-900)]">Today's Draft</h2>
+          <h2 className="text-[16px] sm:text-[17px] font-bold text-[var(--hw-neutral-900)]">Today's Entry</h2>
           <p className="text-[13px] text-[var(--hw-neutral-600)] mt-0.5">
-            Unsaved forms and entries in progress. Click any draft to view or finish editing before saving.
+            Active entries in progress, awaiting review, or returned for correction. Click any entry to open.
           </p>
         </div>
 
         {visibleDrafts.length === 0 ? (
           <div className="bg-white rounded-2xl border border-[var(--hw-neutral-200)] shadow-[var(--shadow-xs)] px-5 py-6 text-center">
-            <p className="text-[13px] text-[var(--hw-neutral-700)] font-medium">No drafts available today.</p>
+            <p className="text-[13px] text-[var(--hw-neutral-700)] font-medium">No active entries today.</p>
             <p className="text-[12px] text-[var(--hw-neutral-500)] mt-0.5">
-              Unsaved price or arrival inputs will appear here so other users can view them before saving.
+              Encoded price or arrival entries will appear here until reviewed and finalized.
             </p>
           </div>
         ) : (
@@ -703,7 +830,7 @@ export default function DFTCInput() {
               <table className="w-full">
                 <thead className="bg-[var(--hw-neutral-50)] border-b border-[var(--hw-neutral-200)]">
                   <tr>
-                    {["Data Name", "Data Type", "Market or Facility", "Submission Method", "Draft Status", "Records", ""].map((h) => (
+                    {["Data Name", "Data Type", "Market or Facility", "Submission Method", "Status", "Records", ""].map((h) => (
                       <th key={h} className="px-5 py-3.5 text-left text-[12px] font-semibold text-[var(--hw-neutral-600)] uppercase tracking-wider whitespace-nowrap">{h}</th>
                     ))}
                   </tr>
@@ -720,6 +847,10 @@ export default function DFTCInput() {
                         (param.includes("arrival") && (draftId.includes("arrival") || dataType.includes("arrival"))) ||
                         draftId.includes(param))
                     );
+                    const statusText = draft.statusLabel || formatWorkflowStatusLabel(draft.workflowStatus);
+                    const canDeleteRow =
+                      (draft.route === "/dftc/price-input" || draft.route === "/dftc/arrival-input") &&
+                      (isPrivileged || (draft.workflowStatus || "draft") === "draft");
 
                     return (
                       <tr
@@ -733,22 +864,17 @@ export default function DFTCInput() {
                         }`}
                       >
                         <td className="px-5 py-4">
-                          <div className="flex items-center gap-2">
-                            <span className={`text-[13px] ${isHighlighted ? "text-[var(--hw-green-800)] font-bold" : "text-[var(--hw-neutral-900)] font-medium"}`}>
-                              {draft.dataName}
-                            </span>
-                            <span className="px-1.5 py-0.5 text-[10px] font-semibold rounded-md bg-amber-100 text-amber-800 border border-amber-300">
-                              Draft
-                            </span>
-                          </div>
+                          <span className={`text-[13px] ${isHighlighted ? "text-[var(--hw-green-800)] font-bold" : "text-[var(--hw-neutral-900)] font-medium"}`}>
+                            {draft.dataName}
+                          </span>
                         </td>
                         <td className="px-5 py-4 text-[13px] text-[var(--hw-neutral-700)]">{draft.dataType}</td>
                         <td className="px-5 py-4 text-[13px] text-[var(--hw-neutral-700)]">{draft.market}</td>
                         <td className="px-5 py-4 text-[13px] text-[var(--hw-neutral-700)]">{draft.submissionMethod}</td>
-                        <td className="px-5 py-4 text-[13px] text-[var(--hw-neutral-700)]">{draft.savedDate || "Unsaved"}</td>
+                        <td className="px-5 py-4 text-[13px] font-medium text-[var(--hw-neutral-800)] whitespace-nowrap">{statusText}</td>
                         <td className="px-5 py-4 text-[13px] font-bold text-[var(--hw-neutral-900)]">{draft.records}</td>
                         <td className="px-5 py-4 text-right">
-                          {(draft.route === "/dftc/price-input" || draft.route === "/dftc/arrival-input") && (
+                          {canDeleteRow && (
                             <button
                               onClick={(e) => {
                                 e.stopPropagation();
@@ -768,7 +894,7 @@ export default function DFTCInput() {
               </table>
             </div>
 
-            {/* Mobile cards for Today's Draft */}
+            {/* Mobile cards for Today's Entry */}
             <div className="block md:hidden space-y-3">
               {visibleDrafts.map((draft) => {
                 const param = (highlightedDraftId || "").toLowerCase();
@@ -781,6 +907,10 @@ export default function DFTCInput() {
                     (param.includes("arrival") && (draftId.includes("arrival") || dataType.includes("arrival"))) ||
                     draftId.includes(param))
                 );
+                const statusText = draft.statusLabel || formatWorkflowStatusLabel(draft.workflowStatus);
+                const canDeleteRow =
+                  (draft.route === "/dftc/price-input" || draft.route === "/dftc/arrival-input") &&
+                  (isPrivileged || (draft.workflowStatus || "draft") === "draft");
 
                 return (
                   <div
@@ -799,11 +929,8 @@ export default function DFTCInput() {
                           {draft.dataName}
                         </p>
                       </div>
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        <span className="px-2 py-0.5 text-[10.5px] font-semibold rounded-md bg-amber-100 text-amber-800 border border-amber-300">
-                          Draft
-                        </span>
-                        {(draft.route === "/dftc/price-input" || draft.route === "/dftc/arrival-input") && (
+                      {canDeleteRow && (
+                        <div className="flex items-center gap-1.5 shrink-0">
                           <button
                             onClick={(e) => {
                               e.stopPropagation();
@@ -814,8 +941,8 @@ export default function DFTCInput() {
                           >
                             <Trash2 className="w-4 h-4" />
                           </button>
-                        )}
-                      </div>
+                        </div>
+                      )}
                     </div>
 
                     <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[12px] text-[var(--hw-neutral-600)]">
@@ -831,7 +958,7 @@ export default function DFTCInput() {
                     </div>
 
                     <div className="flex items-center justify-between mt-3 pt-2.5 border-t border-[var(--hw-neutral-100)] text-[12px]">
-                      <span className="text-[var(--hw-neutral-500)]">{draft.savedDate || "Unsaved draft"}</span>
+                      <span className="text-[var(--hw-neutral-700)] font-medium">Status: {statusText}</span>
                       <span className="font-semibold text-[var(--hw-neutral-900)]">{draft.records} records</span>
                     </div>
                   </div>

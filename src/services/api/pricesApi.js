@@ -36,6 +36,10 @@ export async function getPriceRecords(commodityId, params = {}) {
   const qs = new URLSearchParams();
   if (params.price_type) qs.set("price_type", params.price_type);
   if (params.limit != null) qs.set("limit", String(params.limit));
+  if (params.days != null) qs.set("days", String(params.days));
+  if (params.include_all_varieties != null) {
+    qs.set("include_all_varieties", String(params.include_all_varieties));
+  }
   const suffix = qs.toString() ? `?${qs.toString()}` : "";
   return parseResponse(await apiGet(`/prices/${commodityId}/records${suffix}`));
 }

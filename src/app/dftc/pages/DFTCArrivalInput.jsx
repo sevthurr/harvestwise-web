@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from "react";
-import { useNavigate, useLocation } from "react-router";
+import { useNavigate, useLocation, useSearchParams } from "react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ChevronDown,
@@ -18,6 +18,7 @@ import {
   Calendar,
   FileText,
   Loader2,
+  Send,
   Truck
 } from "lucide-react";
 import {
@@ -34,6 +35,16 @@ import { normalizeKey } from "../components/DFTCFilePreview.jsx";
 import { capitalizeNameInput, manilaTodayIso } from "../../global/utils/apiTransforms";
 import { useDftcCatalog } from "../../global/hooks/useDftcCatalog";
 import { useDftcStaff } from "../../global/hooks/useDftcStaff";
+import { useDftcArrivalLocations } from "../../global/hooks/useDftcArrivalLocations";
+import { SearchableLocationSelect } from "../components/SearchableLocationSelect";
+import { dftcApi } from "../../../services/api/dftcApi";
+import {
+  ARRIVAL_CORRECTION_PRESETS,
+  CorrectionFlagButton,
+  ReadyForReviewConfirmModal,
+  ReturnForCorrectionBar,
+  WorkflowStatusBanner,
+} from "../components/DraftWorkflowControls";
 
 function hwId(name) {
   return _HW_NAME_TO_ID[name] ?? null;
@@ -163,8 +174,15 @@ function getCurrentWeekOfMonth(d = new Date()) {
   return 5;
 }
 
+const REGULAR_CATALOG_SUFFIX = "__regular__";
+
+function isRegularVariantName(name) {
+  const norm = String(name || "").trim().toLowerCase();
+  return !norm || norm === "regular" || norm === "base";
+}
+
 function emptyArrivalField(uom = "kg") {
-  return { farmSource: "", otherSource: "", uom };
+  return { farmSource: "", otherSource: "", otherSourceLocation: "", uom };
 }
 
 function formatDateLabel(iso) {
@@ -648,57 +666,250 @@ function CoverageOverlay({ onClose }) {
   );
 }
 
+// ─── Add Location Modal ──────────────────────────────────────────────────────
+function AddLocationModal({ initialName = "", existingLocations = [], onClose, onAdd }) {
+  const [name, setName] = useState(initialName);
+  const [error, setError] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.body.style.overflow = prevOverflow;
+    };
+  }, []);
+
+  async function handleSubmit(e) {
+    e.preventDefault();
+    const trimmed = name.trim();
+    if (!trimmed) {
+      setError("Location name is required.");
+      return;
+    }
+    if (trimmed.length > 100) {
+      setError("Location name must be 100 characters or fewer.");
+      return;
+    }
+    if (existingLocations.some((loc) => loc.trim().toLowerCase() === trimmed.toLowerCase())) {
+      setError(`"${trimmed}" already exists in the location list.`);
+      return;
+    }
+    setSubmitting(true);
+    setError("");
+    try {
+      await onAdd(trimmed);
+      onClose();
+    } catch (err) {
+      setError(err?.message || "Could not add location. Please try again.");
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backdrop-blur-[2px]">
+      <div className="bg-white rounded-2xl border border-[var(--hw-neutral-200)] shadow-[var(--shadow-lg)] w-full max-w-md max-h-[calc(100dvh-2rem)] overflow-y-auto">
+        <div className="flex items-center justify-between px-5 pt-5 pb-4 border-b border-[var(--hw-neutral-100)]">
+          <div>
+            <h2 className="text-[16px] font-bold text-[var(--hw-neutral-900)]">Add Location</h2>
+            <p className="text-[12px] text-[var(--hw-neutral-500)] mt-0.5">
+              Add a shared Other Sources location for DFTC arrival volume.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close Add Location modal"
+            className="p-1.5 rounded-xl hover:bg-[var(--hw-neutral-100)] text-[var(--hw-neutral-500)] cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <form onSubmit={handleSubmit} className="p-5 space-y-3.5">
+          <div>
+            <label htmlFor="add-location-name" className="block text-[12px] font-medium text-[var(--hw-neutral-800)] mb-1">
+              Location Name <span className="text-red-500">*</span>
+            </label>
+            <input
+              id="add-location-name"
+              type="text"
+              maxLength={100}
+              value={name}
+              onChange={(e) => {
+                setName(e.target.value);
+                setError("");
+              }}
+              placeholder="e.g. Tagum City"
+              className="w-full px-3.5 py-2.5 rounded-xl border border-[var(--hw-neutral-200)] text-[14px] text-[var(--hw-neutral-900)] focus:outline-none focus:border-[var(--hw-green-700)]"
+              autoFocus
+            />
+          </div>
+
+          {error && <p className="text-[12px] text-red-600">{error}</p>}
+
+          <div className="flex gap-2 pt-2">
+            <button
+              type="button"
+              onClick={onClose}
+              disabled={submitting}
+              className="flex-1 py-2.5 rounded-xl border border-[var(--hw-neutral-200)] text-[13px] font-medium text-[var(--hw-neutral-700)] hover:bg-[var(--hw-neutral-50)] cursor-pointer disabled:opacity-50"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={submitting}
+              className="flex-1 py-2.5 rounded-xl bg-[var(--hw-green-700)] text-white text-[13px] font-semibold hover:bg-[var(--hw-green-800)] cursor-pointer disabled:opacity-50"
+            >
+              {submitting ? "Adding..." : "Add Location"}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}
+
 // ─── Mobile Arrival Variant Row ──────────────────────────────────────────────
-function MobileArrivalVariantRow({ v, f, onUpdateFarm, onUpdateOther, onUpdateUom }) {
+function MobileArrivalVariantRow({
+  v,
+  f,
+  onUpdateFarm,
+  onUpdateOther,
+  onUpdateOtherLocation,
+  onUpdateUom,
+  locations = [],
+  isLocationOpen = false,
+  onLocationOpenChange,
+  onRequestAddLocation,
+  locationError = "",
+  canEditFarm = true,
+  canEditOther = true,
+  canEditUom = true,
+  canEditLocation = true,
+  markedFields = null,
+  showEntryFlags = false,
+  reviewerFarmMarked = false,
+  reviewerOtherMarked = false,
+  reviewerLocMarked = false,
+  reviewerUomMarked = false,
+  onToggleFlag,
+}) {
   const farmVal = parseFloat(f.farmSource) || 0;
   const otherVal = parseFloat(f.otherSource) || 0;
   const combined = farmVal + otherVal;
   const uom = f.uom || "kg";
+  const locationEnabled = otherVal > 0 && canEditLocation;
+  const farmMarked = Boolean(markedFields?.has("farm_source_volume_kg") || reviewerFarmMarked);
+  const otherMarked = Boolean(markedFields?.has("other_source_volume_kg") || reviewerOtherMarked);
+  const locMarked = Boolean(markedFields?.has("origin_province") || reviewerLocMarked);
+  const uomMarked = Boolean(markedFields?.has("uom") || reviewerUomMarked);
 
   return (
-    <div className={`p-3 border-b border-[var(--hw-neutral-100)] ${hasValue(f) ? "bg-[var(--hw-green-50)]/20" : ""}`}>
-      <div className="flex items-center justify-between mb-2">
+    <div className={`p-3 border-b border-[var(--hw-neutral-100)] ${markedFields?.size || farmMarked || otherMarked || locMarked || uomMarked ? "bg-orange-50/40 border-l-2 border-l-orange-500" : hasValue(f) ? "bg-[var(--hw-green-50)]/20" : ""}`}>
+      <div className="flex items-center justify-between mb-2 gap-2">
         <span className="text-[13px] font-medium text-[var(--hw-neutral-800)]">{v.name}</span>
-        <select
-          value={uom}
-          onChange={(e) => onUpdateUom(e.target.value)}
-          className="h-7 px-2 rounded-lg border border-[var(--hw-neutral-200)] text-[11px] text-[var(--hw-neutral-900)] bg-white"
-        >
-          {UOM_OPTIONS.map((u) => (
-            <option key={u} value={u}>{u}</option>
-          ))}
-        </select>
+        <div className="flex items-center gap-1 shrink-0">
+          <select
+            value={uom}
+            disabled={!canEditUom}
+            onChange={(e) => onUpdateUom(e.target.value)}
+            className={`h-7 px-2 rounded-lg border text-[11px] text-[var(--hw-neutral-900)] ${
+              uomMarked ? "border-orange-500 ring-1 ring-orange-400 bg-white" : "border-[var(--hw-neutral-200)] bg-white"
+            } disabled:bg-[var(--hw-neutral-50)] disabled:text-[var(--hw-neutral-500)] disabled:cursor-not-allowed`}
+          >
+            {UOM_OPTIONS.map((u) => (
+              <option key={u} value={u}>{u}</option>
+            ))}
+          </select>
+          {showEntryFlags && (
+            <CorrectionFlagButton
+              marked={reviewerUomMarked}
+              onToggle={() => onToggleFlag?.("uom")}
+              title={reviewerUomMarked ? "Unflag unit" : "Mark unit for correction"}
+            />
+          )}
+        </div>
       </div>
       <div className="grid grid-cols-2 gap-2 mb-2">
-        <div>
+        <div className="min-w-0">
           <label className="block text-[10px] text-[var(--hw-neutral-500)] uppercase font-semibold mb-0.5">Farm Source</label>
-          <input
-            type="number"
-            min="0"
-            step="any"
-            value={f.farmSource}
-            onKeyDown={(e) => {
-              if (["e", "E", "+", "-"].includes(e.key)) e.preventDefault();
-            }}
-            onChange={(e) => onUpdateFarm(e.target.value)}
-            placeholder="0"
-            className="w-full px-2 py-1 text-right rounded-lg border border-[var(--hw-neutral-200)] bg-white text-[12px]"
-          />
+          <div className="flex items-center gap-1">
+            <input
+              type="number"
+              min="0"
+              step="any"
+              value={f.farmSource}
+              disabled={!canEditFarm}
+              onKeyDown={(e) => {
+                if (["e", "E", "+", "-"].includes(e.key)) e.preventDefault();
+              }}
+              onChange={(e) => onUpdateFarm(e.target.value)}
+              placeholder="0"
+              className={`w-full px-2 py-1 text-right rounded-lg border text-[12px] ${
+                farmMarked ? "border-orange-500 ring-1 ring-orange-400 bg-white" : "border-[var(--hw-neutral-200)] bg-white"
+              } disabled:bg-[var(--hw-neutral-50)] disabled:text-[var(--hw-neutral-500)] disabled:cursor-not-allowed`}
+            />
+            {showEntryFlags && (
+              <CorrectionFlagButton
+                marked={reviewerFarmMarked}
+                onToggle={() => onToggleFlag?.("farm_source_volume_kg")}
+                title={reviewerFarmMarked ? "Unflag Farm Source volume" : "Mark Farm Source volume for correction"}
+              />
+            )}
+          </div>
         </div>
-        <div>
+        <div className="min-w-0 flex flex-col gap-1.5">
           <label className="block text-[10px] text-[var(--hw-neutral-500)] uppercase font-semibold mb-0.5">Other Sources</label>
-          <input
-            type="number"
-            min="0"
-            step="any"
-            value={f.otherSource}
-            onKeyDown={(e) => {
-              if (["e", "E", "+", "-"].includes(e.key)) e.preventDefault();
-            }}
-            onChange={(e) => onUpdateOther(e.target.value)}
-            placeholder="0"
-            className="w-full px-2 py-1 text-right rounded-lg border border-[var(--hw-neutral-200)] bg-white text-[12px]"
-          />
+          <div className="flex items-center gap-1">
+            <input
+              type="number"
+              min="0"
+              step="any"
+              value={f.otherSource}
+              disabled={!canEditOther}
+              onKeyDown={(e) => {
+                if (["e", "E", "+", "-"].includes(e.key)) e.preventDefault();
+              }}
+              onChange={(e) => onUpdateOther(e.target.value)}
+              placeholder="0"
+              className={`w-full px-2 py-1 text-right rounded-lg border text-[12px] ${
+                otherMarked ? "border-orange-500 ring-1 ring-orange-400 bg-white" : "border-[var(--hw-neutral-200)] bg-white"
+              } disabled:bg-[var(--hw-neutral-50)] disabled:text-[var(--hw-neutral-500)] disabled:cursor-not-allowed`}
+            />
+            {showEntryFlags && (
+              <CorrectionFlagButton
+                marked={reviewerOtherMarked}
+                onToggle={() => onToggleFlag?.("other_source_volume_kg")}
+                title={reviewerOtherMarked ? "Unflag Other Sources volume" : "Mark Other Sources volume for correction"}
+              />
+            )}
+          </div>
+          <div className="flex items-center gap-1">
+            <SearchableLocationSelect
+              id={`mobile-loc-${v.id}`}
+              value={f.otherSourceLocation || ""}
+              options={locations}
+              disabled={!locationEnabled}
+              isOpen={isLocationOpen}
+              onOpenChange={onLocationOpenChange}
+              onChange={onUpdateOtherLocation}
+              onRequestAddLocation={onRequestAddLocation}
+              error={locationError}
+              ariaLabel={`${v.name} Other Sources location`}
+              className="flex-1 min-w-0"
+              triggerClassName={`min-h-[38px] ${locMarked ? "border-orange-500 ring-1 ring-orange-400" : ""}`}
+            />
+            {showEntryFlags && otherVal > 0 && (
+              <CorrectionFlagButton
+                marked={reviewerLocMarked}
+                onToggle={() => onToggleFlag?.("origin_province")}
+                title={reviewerLocMarked ? "Unflag Other Sources location" : "Mark Other Sources location for correction"}
+              />
+            )}
+          </div>
         </div>
       </div>
       {combined > 0 && (
@@ -722,14 +933,59 @@ export default function DFTCArrivalInput() {
   }
   const canSave = user ? isPrivilegedDftcPosition(user) : true;
   const { data: catalogData } = useDftcCatalog();
+  const { locations: arrivalLocations, createLocation: createArrivalLocation } = useDftcArrivalLocations();
+  const [openLocationDropdownId, setOpenLocationDropdownId] = useState(null);
+  const [addLocationModal, setAddLocationModal] = useState(null);
+  const [locationErrors, setLocationErrors] = useState({});
   const navigate = useNavigate();
   const location = useLocation();
+  const [searchParams] = useSearchParams();
   const queryClient = useQueryClient();
   const navState = location.state;
+  const initialDateParam = searchParams.get("date");
 
   // Selected daily date (no future dates allowed)
-  const [selectedDate, setSelectedDate] = useState(() => navState?.date ?? manilaTodayIso());
+  const [selectedDate, setSelectedDate] = useState(
+    () => initialDateParam || navState?.reportingDate || navState?.date || manilaTodayIso()
+  );
   const [activeTabId, setActiveTabId] = useState(() => ARRIVAL_MARKET_TABS[0].id);
+
+  // Draft review & field-level correction workflow state
+  const [draftStatus, setDraftStatus] = useState("draft");
+  const [workflowVersion, setWorkflowVersion] = useState(1);
+  const [submittedForReviewBy, setSubmittedForReviewBy] = useState(null);
+  const [returnedBy, setReturnedBy] = useState(null);
+  const [correctionReason, setCorrectionReason] = useState(null);
+  const [correctionItems, setCorrectionItems] = useState([]);
+  const [needsCorrectionOnly, setNeedsCorrectionOnly] = useState(false);
+  const [readyModalOpen, setReadyModalOpen] = useState(false);
+  const [submittingReview, setSubmittingReview] = useState(false);
+  const [markedCorrections, setMarkedCorrections] = useState(() => new Map());
+  const [corrReasonCode, setCorrReasonCode] = useState("");
+  const [corrCustomReason, setCorrCustomReason] = useState("");
+  const [returningCorrection, setReturningCorrection] = useState(false);
+
+  const isLockedForReview = !canSave && draftStatus === "for_review";
+  const isInCorrectionMode = !canSave && draftStatus === "for_correction";
+
+  const correctionFieldsByCommodityId = useMemo(() => {
+    const map = new Map();
+    for (const item of correctionItems) {
+      if (!item?.commodity_id) continue;
+      if (!map.has(item.commodity_id)) map.set(item.commodity_id, new Set());
+      map.get(item.commodity_id).add(item.field_name);
+    }
+    return map;
+  }, [correctionItems]);
+
+  const applyWorkflowMetaFromDraft = useCallback((draft) => {
+    setDraftStatus(draft?.status || "draft");
+    setWorkflowVersion(draft?.workflow_version || 1);
+    setSubmittedForReviewBy(draft?.submitted_for_review_by || null);
+    setReturnedBy(draft?.returned_by || null);
+    setCorrectionReason(draft?.correction_reason || null);
+    setCorrectionItems(Array.isArray(draft?.correction_items) ? draft.correction_items : []);
+  }, []);
 
   // Arrival data for the DFTC Arrival input
   const [tabFields, setTabFields] = useState(() => ({
@@ -798,7 +1054,7 @@ export default function DFTCArrivalInput() {
   const arrivalDraftPollRef = useRef(null);
 
   // Review mode state
-  const [reviewMode, setReviewMode] = useState(false);
+  const [reviewMode, setReviewMode] = useState(() => Boolean(canSave && searchParams.get("mode") === "review"));
   const [reviewFilter, setReviewFilter] = useState("all");
   const reviewScrollRef = useRef(null);
 
@@ -827,6 +1083,7 @@ export default function DFTCArrivalInput() {
   const [saveProgress, setSaveProgress] = useState(0);
   const [saveProgressStage, setSaveProgressStage] = useState("Validating arrival records...");
   const [saveError, setSaveError] = useState("");
+  const [saveNotice, setSaveNotice] = useState("");
   const catalogRef = useRef(null);
   const catalogItemsRef = useRef([]);
   const catalogRowsRef = useRef([]);
@@ -987,9 +1244,12 @@ export default function DFTCArrivalInput() {
     const map = new Map();
     for (const row of items) {
       const baseName = COMMODITY_NAME_OVERRIDES[row.name] ?? row.name;
-      map.set(nameSlug(baseName), row.id);
+      const baseKey = nameSlug(baseName);
       if (row.variety) {
-        map.set(`${nameSlug(baseName)}-${nameSlug(row.variety)}`, row.id);
+        map.set(`${baseKey}-${nameSlug(row.variety)}`, row.id);
+      } else {
+        map.set(`${baseKey}::${REGULAR_CATALOG_SUFFIX}`, row.id);
+        map.set(baseKey, row.id);
       }
     }
     catalogRef.current = map;
@@ -1093,6 +1353,7 @@ export default function DFTCArrivalInput() {
     if (oldTimer.current) clearTimeout(oldTimer.current);
     // Any edit means the user is acting on the failure notice.
     setSaveError("");
+    setSaveNotice("");
     setSaveStatus("saving");
     saveTimer.current = setTimeout(async () => {
       const payload = arrivalDraftStateRef.current;
@@ -1122,6 +1383,7 @@ export default function DFTCArrivalInput() {
           expected_version: arrivalDraftVersionRef.current || null,
         }));
         arrivalDraftVersionRef.current = saved?.version || arrivalDraftVersionRef.current;
+        applyWorkflowMetaFromDraft(saved);
         setHasDraft(true);
         savedToServer = true;
       } catch (err) {
@@ -1129,9 +1391,17 @@ export default function DFTCArrivalInput() {
         // write must not be reported as a successful save.
         arrivalDraftVersionRef.current = 0;
         setSaveStatus("idle");
-        setSaveError(err?.status === 409
-          ? "Draft conflict: another inputter updated this draft. Your entries are kept locally and will resync."
-          : "Draft autosave failed. A local copy was kept; check your connection and try again.");
+        const detail = err?.detail || err?.data?.detail;
+        if (detail?.code === "draft_locked_for_review") {
+          setDraftStatus("for_review");
+          setSaveError(detail.message || "This entry is submitted for review and locked against edits.");
+        } else if (detail?.code === "field_locked_for_correction" || detail?.code === "draft_locked_for_correction") {
+          setSaveError(detail.message || "Only fields marked for correction can be edited.");
+        } else {
+          setSaveError(err?.status === 409
+            ? "Draft conflict: another inputter updated this draft. Your entries are kept locally and will resync."
+            : "Draft autosave failed. A local copy was kept; check your connection and try again.");
+        }
       }
       if (savedToServer) {
         setSaveStatus("savedNew");
@@ -1178,6 +1448,7 @@ export default function DFTCArrivalInput() {
         arrivalDraftVersionRef.current = draft?.id && version >= arrivalDraftVersionRef.current
           ? version
           : 0;
+        applyWorkflowMetaFromDraft(draft);
         if (draft?.id) {
           const encoderUid = draft.encoded_by_user_id || draft.updated_by_user_id || draft.payload?.encoded_by_user_id;
           const encoderName = draft.encoded_by || draft.payload?.encoded_by;
@@ -1206,6 +1477,67 @@ export default function DFTCArrivalInput() {
     return () => { cancelled = true; };
   }, [selectedDate]);
 
+  // Match Price Input's amend behavior: load records already saved for the
+  // selected day so the arrival form can be edited instead of starting blank.
+  // Shared drafts remain authoritative and are loaded by the effect above.
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const params = new URLSearchParams({
+          date: selectedDate,
+          period: "daily",
+          source_id: "dftc_volume",
+          start_date: selectedDate,
+          end_date: selectedDate,
+        });
+        const data = await parseResponse(
+          await apiGet(`/dftc/reports/arrival-preview?${params.toString()}`, { timeoutMs: 30000 })
+        );
+        if (cancelled || !Array.isArray(data?.rows)) return;
+
+        const byVariant = new Map();
+        for (const cat of PRICE_CATEGORIES) {
+          for (const com of getAllCommodities(cat)) {
+            for (const v of getVariants(com)) {
+              const commodityId = resolveCommodityId(com, v);
+              if (commodityId) byVariant.set(commodityId, v.id);
+            }
+          }
+        }
+
+        const savedFields = {};
+        for (const row of data.rows) {
+          const variantId = byVariant.get(row.commodity_id);
+          const farm = row.farm_source_volume_kg;
+          const other = row.other_source_volume_kg;
+          if (!variantId || (farm == null && other == null)) continue;
+          savedFields[variantId] = {
+            ...emptyArrivalField(row.unit || "kg"),
+            farmSource: farm == null ? "" : String(farm),
+            otherSource: other == null ? "" : String(other),
+            otherSourceLocation: row.origin_province || "",
+            commodityId: row.commodity_id,
+          };
+        }
+
+        setTabFields((prev) => {
+          const current = prev["dftc-arrival"] || {};
+          const next = { ...current };
+          for (const [variantId, field] of Object.entries(savedFields)) {
+            // Do not overwrite typing already in progress or a shared draft
+            // that arrived before this report request completed.
+            if (!hasValue(current[variantId])) next[variantId] = field;
+          }
+          return { ...prev, "dftc-arrival": next };
+        });
+      } catch {
+        // Existing-record prefill is an enhancement; blank entry still works.
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [selectedDate, catalogData, catalogRowsVersion, customCommodities, customVariants]);
+
   // Reviewers need the latest draft on entry, not after one full poll delay.
   // The ref records the previous mode so mounting in entry mode stays quiet.
   const wasReviewMode = useRef(reviewMode);
@@ -1223,6 +1555,7 @@ export default function DFTCArrivalInput() {
         if (cancelled || arrivalDraftStateRef.current.selectedDate !== selectedDate) return;
         setSaveError("");
         const version = draft?.version || 0;
+        applyWorkflowMetaFromDraft(draft);
         if (!draft?.id || version < arrivalDraftVersionRef.current) {
           arrivalDraftVersionRef.current = 0;
           return;
@@ -1277,15 +1610,157 @@ export default function DFTCArrivalInput() {
     setTabFields({ "dftc-arrival": {} });
   }
 
-  function handleDateChange(newDate) {
-    if (!newDate) return;
-    setSelectedDate(newDate);
-    triggerAutosave();
-  }
-
   function getField(variantId) {
     return fields[variantId] || emptyArrivalField();
   }
+
+  const resolveVariantCommodityId = useCallback((com, v) => {
+    const f = fields[v.id];
+    if (f?.commodityId) return f.commodityId;
+    return resolveCommodityId(com.name, v.name) || null;
+  }, [fields]);
+
+  const getMarkedFieldsForVariant = useCallback((com, v) => {
+    const cid = resolveVariantCommodityId(com, v);
+    if (!cid) return null;
+    return correctionFieldsByCommodityId.get(cid) || null;
+  }, [resolveVariantCommodityId, correctionFieldsByCommodityId]);
+
+  const flushArrivalDraftForWorkflow = useCallback(async () => {
+    if (saveTimer.current) clearTimeout(saveTimer.current);
+    const enrichedTabFields = { ...(arrivalDraftStateRef.current.tabFields?.["dftc-arrival"] || tabFields["dftc-arrival"] || {}) };
+    for (const cat of PRICE_CATEGORIES) {
+      for (const com of getAllCommodities(cat)) {
+        for (const v of getVariants(com)) {
+          const cur = enrichedTabFields[v.id];
+          if (!cur || !hasValue(cur)) continue;
+          let cid = cur.commodityId || resolveCommodityId(com.name, v.name);
+          const isBaseOrRegular = !v.name || isRegularVariantName(v.name);
+          if (!cid) {
+            try {
+              const reg = await parseResponse(await apiPost("/dftc/commodities", {
+                name: com.name,
+                category: cat.name,
+                variety: isBaseOrRegular ? null : v.name,
+                unit_of_measure: cur.uom || "kg",
+                arrival_only: isBaseOrRegular,
+              }));
+              cid = reg?.id || null;
+            } catch {
+              // Fall back to catalog lookup
+            }
+          }
+          if (cid) {
+            enrichedTabFields[v.id] = { ...cur, commodityId: cid };
+          }
+        }
+      }
+    }
+    const nextPayload = {
+      ...arrivalDraftStateRef.current,
+      tabFields: { "dftc-arrival": enrichedTabFields },
+      encoded_by: encodedBy,
+      encoded_by_role: encodedByRole,
+      encoded_by_user_id: detectedDraftEncoder?.user_id || currentStaff?.user_id || user?.id,
+    };
+    const saved = await parseResponse(await apiPut("/dftc/arrival-draft", {
+      reporting_date: selectedDate,
+      payload: nextPayload,
+      expected_version: arrivalDraftVersionRef.current || null,
+    }));
+    arrivalDraftVersionRef.current = saved?.version || arrivalDraftVersionRef.current;
+    applyWorkflowMetaFromDraft(saved);
+    setTabFields({ "dftc-arrival": enrichedTabFields });
+    return saved;
+  }, [selectedDate, tabFields, encodedBy, encodedByRole, detectedDraftEncoder, currentStaff, user, applyWorkflowMetaFromDraft]);
+
+  const handleConfirmReadyForReview = async () => {
+    const missingLocations = validateMissingOtherLocations();
+    if (missingLocations.length > 0) {
+      setReadyModalOpen(false);
+      setSaveError(
+        `Select an Other Sources location for: ${missingLocations.slice(0, 3).map((m) => m.label).join(", ")}${missingLocations.length > 3 ? ` (+${missingLocations.length - 3} more)` : ""}.`
+      );
+      return;
+    }
+    setSubmittingReview(true);
+    setSaveError("");
+    try {
+      const savedDraft = await flushArrivalDraftForWorkflow();
+      const updated = await dftcApi.submitArrivalDraftForReview({
+        reporting_date: selectedDate,
+        expected_workflow_version: savedDraft?.workflow_version || workflowVersion,
+      });
+      applyWorkflowMetaFromDraft(updated);
+      setReadyModalOpen(false);
+      queryClient.invalidateQueries({ queryKey: ["dftc", "shared-drafts"] });
+      queryClient.invalidateQueries({ queryKey: ["dftc", "active-drafts"] });
+      navigate("/dftc/input", {
+        state: {
+          successMsg: `Arrival Volume for ${selectedDate} marked Ready for Review.`,
+        },
+      });
+    } catch (err) {
+      setReadyModalOpen(false);
+      const detail = err?.detail || err?.data?.detail;
+      setSaveError(typeof detail === "string" ? detail : detail?.message || err?.message || "Failed to mark entry Ready for Review.");
+    } finally {
+      setSubmittingReview(false);
+    }
+  };
+
+  const toggleArrivalCorrectionMark = (commodityId, fieldName) => {
+    if (!commodityId) return;
+    const key = `${commodityId}::${fieldName}`;
+    setMarkedCorrections((prev) => {
+      const next = new Map(prev);
+      if (next.has(key)) next.delete(key);
+      else next.set(key, { commodity_id: commodityId, field_name: fieldName });
+      return next;
+    });
+  };
+
+  const handleReturnForCorrection = async () => {
+    if (markedCorrections.size === 0 || returningCorrection) return;
+    setReturningCorrection(true);
+    setSaveError("");
+    try {
+      const presetObj = ARRIVAL_CORRECTION_PRESETS.find((p) => p.code === corrReasonCode);
+      const finalReason =
+        corrReasonCode === "other"
+          ? corrCustomReason.trim() || null
+          : presetObj?.label || null;
+      const savedDraft = await flushArrivalDraftForWorkflow();
+      const items = Array.from(markedCorrections.values()).map((it) => ({
+        commodity_id: it.commodity_id,
+        field_name: it.field_name,
+        reason_code: corrReasonCode || null,
+        reason_text: finalReason,
+      }));
+      const updated = await dftcApi.returnArrivalDraftForCorrection({
+        reporting_date: selectedDate,
+        expected_workflow_version: savedDraft?.workflow_version || workflowVersion,
+        correction_reason: finalReason,
+        items,
+      });
+      applyWorkflowMetaFromDraft(updated);
+      setMarkedCorrections(new Map());
+      setCorrReasonCode("");
+      setCorrCustomReason("");
+      queryClient.invalidateQueries({ queryKey: ["dftc", "shared-drafts"] });
+      queryClient.invalidateQueries({ queryKey: ["dftc", "active-drafts"] });
+      navigate("/dftc/input", {
+        state: {
+          successMsg: `Arrival Volume for ${selectedDate} returned for correction (${items.length} ${items.length === 1 ? "field" : "fields"} marked).`,
+        },
+      });
+    } catch (err) {
+      const detail = err?.detail || err?.data?.detail;
+      setSaveError(typeof detail === "string" ? detail : detail?.message || err?.message || "Failed to return entry for correction.");
+    } finally {
+      setReturningCorrection(false);
+    }
+  };
 
   function updateVolume(variantId, sourceKey, value) {
     let cleanVal = String(value).replace(/[^0-9.]/g, "");
@@ -1293,17 +1768,71 @@ export default function DFTCArrivalInput() {
     if (parts.length > 2) {
       cleanVal = parts[0] + "." + parts.slice(1).join("");
     }
+    const parsedNum = parseFloat(cleanVal);
+    const shouldClearOtherLocation =
+      sourceKey === "otherSource" && (!cleanVal || isNaN(parsedNum) || parsedNum <= 0);
+
     setFields((prev) => {
       const cur = prev[variantId] || emptyArrivalField();
       return {
         ...prev,
         [variantId]: {
           ...cur,
-          [sourceKey]: cleanVal
+          [sourceKey]: cleanVal,
+          ...(shouldClearOtherLocation ? { otherSourceLocation: "" } : {}),
         }
       };
     });
+    if (sourceKey === "otherSource") {
+      setLocationErrors((prev) => {
+        if (!prev[variantId]) return prev;
+        const next = { ...prev };
+        delete next[variantId];
+        return next;
+      });
+    }
     triggerAutosave();
+  }
+
+  function updateOtherSourceLocation(variantId, otherSourceLocation) {
+    setFields((prev) => {
+      const cur = prev[variantId] || emptyArrivalField();
+      return {
+        ...prev,
+        [variantId]: {
+          ...cur,
+          otherSourceLocation,
+        }
+      };
+    });
+    setLocationErrors((prev) => {
+      if (!prev[variantId]) return prev;
+      const next = { ...prev };
+      delete next[variantId];
+      return next;
+    });
+    triggerAutosave();
+  }
+
+  function validateMissingOtherLocations() {
+    const missing = [];
+    const nextErrors = {};
+    for (const cat of PRICE_CATEGORIES) {
+      for (const com of getAllCommodities(cat)) {
+        for (const v of getVariants(com)) {
+          const f = fields[v.id];
+          if (!f) continue;
+          const otherVal = parseFloat(f.otherSource) || 0;
+          const loc = (f.otherSourceLocation || "").trim();
+          if (otherVal > 0 && !loc) {
+            missing.push({ variantId: v.id, label: `${com.name}${v.name ? ` (${v.name})` : ""}` });
+            nextErrors[v.id] = "Select a source location.";
+          }
+        }
+      }
+    }
+    setLocationErrors(nextErrors);
+    return missing;
   }
 
   function updateUom(variantId, uom) {
@@ -1386,21 +1915,46 @@ export default function DFTCArrivalInput() {
    * at runtime, and the catalogue rows that belong to this commodity.
    */
   function getVariants(com) {
-    const rendered = [...com.variants, ...customVariants[com.id] ?? []];
-    const identities = new Set(rendered.map((v) => variantIdentity(com.name, v.name)));
-    const fromCatalog = catalogRowsRef.current
-      .filter((row) => row.commodityId === com.id)
-      // The row this user added at runtime carries a different id but the same
-      // variety: it must not show up twice.
-      .filter((row) => !identities.has(variantIdentity(row.commodityName, row.variantName)))
-      .map((row) => ({ id: row.variantId, name: row.variantName }));
-    return [...rendered, ...fromCatalog];
+    const raw = [...(com.variants || []), ...(customVariants[com.id] ?? [])];
+    const seen = new Set();
+    const named = [];
+    let regularRow = null;
+
+    for (const v of raw) {
+      const idKey = variantIdentity(com.name, isRegularVariantName(v.name) ? "Regular" : v.name);
+      if (seen.has(idKey)) continue;
+      seen.add(idKey);
+      if (isRegularVariantName(v.name)) {
+        if (!regularRow) regularRow = { ...v, name: "Regular" };
+      } else {
+        named.push(v);
+      }
+    }
+
+    for (const row of catalogRowsRef.current) {
+      if (row.commodityId !== com.id) continue;
+      const vName = isRegularVariantName(row.variantName) ? "Regular" : row.variantName;
+      const idKey = variantIdentity(row.commodityName, vName);
+      if (seen.has(idKey)) continue;
+      seen.add(idKey);
+      if (isRegularVariantName(vName)) {
+        if (!regularRow) regularRow = { id: row.variantId, name: "Regular" };
+      } else {
+        named.push({ id: row.variantId, name: vName });
+      }
+    }
+
+    if (!regularRow) {
+      regularRow = { id: `${com.id}-regular`, name: "Regular" };
+    }
+    return [regularRow, ...named];
   }
 
   function commitVariant(commodityId) {
     const trimmed = variantInput.trim();
-    if (!trimmed) {
+    if (!trimmed || isRegularVariantName(trimmed)) {
       setAddingVariant(null);
+      setVariantInput("");
       return;
     }
     const newId = `custom-var-${commodityId}-${Date.now()}`;
@@ -1459,8 +2013,9 @@ export default function DFTCArrivalInput() {
     registerCommodity({
       name,
       category: cat?.name,
-      variety: variantName === "Base" ? null : variantName,
+      variety: isRegularVariantName(variantName) ? null : variantName,
       unit_of_measure: uom,
+      arrival_only: isRegularVariantName(variantName),
     }).catch(() => { });
     return null;
   }
@@ -1482,15 +2037,15 @@ export default function DFTCArrivalInput() {
     const baseName = COMMODITY_NAME_OVERRIDES[com?.name] ?? com?.name ?? "";
     const baseKey = nameSlug(baseName);
     const variantName = v?.name;
-    const isBaseOrRegular = !variantName || variantName === "Base" || variantName === "Regular";
+    const isBaseOrRegular = isRegularVariantName(variantName);
     const variantKey = !isBaseOrRegular
       ? `${baseKey}-${nameSlug(variantName)}`
-      : baseKey;
+      : `${baseKey}::${REGULAR_CATALOG_SUFFIX}`;
     if (map) {
-      const found = map.get(variantKey) ?? map.get(baseKey);
+      const found = map.get(variantKey);
       if (found) return found;
     }
-    return com?.id ?? null;
+    return null;
   }
 
   async function registerCommodity(body) {
@@ -1500,8 +2055,12 @@ export default function DFTCArrivalInput() {
         const baseName = COMMODITY_NAME_OVERRIDES[registered.name] ?? registered.name;
         const baseKey = nameSlug(baseName);
         const map = catalogRef.current || new Map();
-        map.set(baseKey, map.get(baseKey) ?? registered.id);
-        if (registered.variety) map.set(`${baseKey}-${nameSlug(registered.variety)}`, registered.id);
+        if (registered.variety) {
+          map.set(`${baseKey}-${nameSlug(registered.variety)}`, registered.id);
+        } else {
+          map.set(`${baseKey}::${REGULAR_CATALOG_SUFFIX}`, registered.id);
+          map.set(baseKey, registered.id);
+        }
         catalogRef.current = map;
         catalogItemsRef.current = [
           ...catalogItemsRef.current.filter((item) => item.id !== registered.id),
@@ -1591,6 +2150,7 @@ export default function DFTCArrivalInput() {
             uom: f.uom || "kg",
             farmVal,
             otherVal,
+            otherSourceLocation: (f.otherSourceLocation || "").trim(),
             combined: farmVal + otherVal
           });
         });
@@ -1630,13 +2190,25 @@ export default function DFTCArrivalInput() {
   async function handleSave() {
     if (reportingDateError) return;
     setIsSaving(true);
+    setSaveError("");
+    setSaveNotice("");
     setSaveProgress(20);
     setSaveProgressStage("Validating arrival records...");
     let totalSaved = 0;
+    let approvalRequested = false;
 
     const tabsWithRecords = ARRIVAL_MARKET_TABS.filter((tab) => getTabCount(tab.id) > 0);
     if (tabsWithRecords.length === 0) {
       setSaveError("No arrival volume records entered to save.");
+      setIsSaving(false);
+      return;
+    }
+
+    const missingLocations = validateMissingOtherLocations();
+    if (missingLocations.length > 0) {
+      setSaveError(
+        `Select an Other Sources location for: ${missingLocations.slice(0, 3).map((m) => m.label).join(", ")}${missingLocations.length > 3 ? ` (+${missingLocations.length - 3} more)` : ""}.`
+      );
       setIsSaving(false);
       return;
     }
@@ -1656,8 +2228,10 @@ export default function DFTCArrivalInput() {
               const baseName = COMMODITY_NAME_OVERRIDES?.[com.name] ?? com.name;
               const baseKey = nameSlug(baseName);
               const variantName = v.name;
-              const isBaseOrRegular = !variantName || variantName === "Base" || variantName === "Regular";
-              const variantKey = !isBaseOrRegular ? `${baseKey}-${nameSlug(variantName)}` : baseKey;
+              const isBaseOrRegular = isRegularVariantName(variantName);
+              const variantKey = !isBaseOrRegular
+                ? `${baseKey}-${nameSlug(variantName)}`
+                : `${baseKey}::${REGULAR_CATALOG_SUFFIX}`;
               const variantKnown = !!(catalogRef.current && catalogRef.current.has(variantKey));
 
               let commodity_id = resolveCommodityId(com, v);
@@ -1667,23 +2241,26 @@ export default function DFTCArrivalInput() {
                   name: baseName,
                   category: cat.name,
                   variety: !isBaseOrRegular ? v.name : null,
-                  unit_of_measure: f.uom || "kg"
+                  unit_of_measure: f.uom || "kg",
+                  arrival_only: isBaseOrRegular,
                 });
                 if (registered?.id) {
                   commodity_id = registered.id;
                   try {
                     if (catalogRef.current) {
-                      if (!catalogRef.current.has(baseKey)) {
+                      catalogRef.current.set(variantKey, registered.id);
+                      if (isBaseOrRegular) {
                         catalogRef.current.set(baseKey, registered.id);
                       }
-                      catalogRef.current.set(variantKey, registered.id);
                     }
                   } catch { /* ignore */ }
                 }
               }
 
               if (!commodity_id) {
-                commodity_id = catalogRef.current?.get(baseKey) ?? com.id;
+                commodity_id = isBaseOrRegular
+                  ? catalogRef.current?.get(`${baseKey}::${REGULAR_CATALOG_SUFFIX}`) ?? com.id
+                  : com.id;
               }
 
               const farmVal = parseFloat(f.farmSource);
@@ -1693,10 +2270,11 @@ export default function DFTCArrivalInput() {
               if (commodity_id) {
                 records.push({
                   commodity_id,
-                  variety: v.name,
+                  variety: !isBaseOrRegular ? v.name : null,
                   uom: f.uom || "kg",
                   farm_source_volume_kg: !isNaN(farmVal) && farmVal > 0 ? farmVal : null,
                   other_source_volume_kg: !isNaN(otherVal) && otherVal > 0 ? otherVal : null,
+                  origin_province: !isNaN(otherVal) && otherVal > 0 ? (f.otherSourceLocation || "").trim() || null : null,
                   reported_combined_volume_kg: combinedVal > 0 ? Number(combinedVal.toFixed(2)) : null,
                   observation_status: "Reported value"
                 });
@@ -1718,11 +2296,26 @@ export default function DFTCArrivalInput() {
           period_start: selectedDate,
           encoded_by: encodedBy,
           reviewed_by: reviewedBy,
+          expected_workflow_version: workflowVersion,
           records
         };
 
-        await parseResponse(await apiPost("/dftc/submissions/manual", payload));
+        const result = await parseResponse(await apiPost("/dftc/submissions/manual", payload));
+        if (result?.approval_request) {
+          approvalRequested = true;
+          break;
+        }
         totalSaved += records.length;
+      }
+
+      if (approvalRequested) {
+        setIsSaving(false);
+        setSaveProgress(100);
+        setSaveProgressStage("Edit request submitted for approval.");
+        setSaveNotice(
+          "This date already has saved arrival data. Your changes were sent for approval and will be applied after a DFTC reviewer approves them. Your draft remains available until then."
+        );
+        return;
       }
 
       setSaveProgress(95);
@@ -1738,6 +2331,8 @@ export default function DFTCArrivalInput() {
       setSaveProgressStage("Arrival volume data saved successfully!");
 
       queryClient.invalidateQueries({ queryKey: ["dftc", "submissions"] });
+      queryClient.invalidateQueries({ queryKey: ["dftc", "shared-drafts"] });
+      queryClient.invalidateQueries({ queryKey: ["dftc", "active-drafts"] });
       queryClient.invalidateQueries({ queryKey: ["dftc-arrival-report-preview"] });
       queryClient.invalidateQueries({ queryKey: ["dftc", "home"] });
       queryClient.invalidateQueries({ queryKey: ["dftc-trends-arrivals"] });
@@ -1808,6 +2403,15 @@ export default function DFTCArrivalInput() {
     >
       <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-px" />
       {saveError}
+    </div>
+  ) : null;
+  const saveNoticeAlert = saveNotice ? (
+    <div
+      role="status"
+      className="mb-2 flex items-start gap-1.5 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[12px] text-amber-800"
+    >
+      <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-px" />
+      {saveNotice}
     </div>
   ) : null;
 
@@ -2035,6 +2639,12 @@ export default function DFTCArrivalInput() {
                             displayTotal = r.combined > 0 ? fmtKg(r.combined) : "";
                           }
 
+                          const rowCid = resolveVariantCommodityId(r.com, r.v);
+                          const isFarmMarked = Boolean(rowCid && markedCorrections.has(`${rowCid}::farm_source_volume_kg`));
+                          const isOtherMarked = Boolean(rowCid && markedCorrections.has(`${rowCid}::other_source_volume_kg`));
+                          const isLocMarked = Boolean(rowCid && markedCorrections.has(`${rowCid}::origin_province`));
+                          const isUomMarked = Boolean(rowCid && markedCorrections.has(`${rowCid}::uom`));
+
                           return (
                             <tr key={`${cat.id}-${r.com.id}-${r.v.id}-${ri}`}>
                               <td style={{ background: "#ffffff", border: EXCEL_BORDER, padding: "4px 8px", textAlign: "center" }}>
@@ -2047,17 +2657,61 @@ export default function DFTCArrivalInput() {
                                   <span style={{ paddingLeft: 16 }}>{r.v.name && r.v.name !== "Base" && r.v.name !== "Regular" ? `(${r.v.name})` : (r.v.name || "")}</span>
                                 )}
                               </td>
-                              <td style={{ background: "#ffffff", border: EXCEL_BORDER, padding: "4px 8px", textAlign: "center" }}>
-                                {r.uom}
+                              <td style={{ background: isUomMarked ? "#fff7ed" : "#ffffff", border: isUomMarked ? "2px solid #ea580c" : EXCEL_BORDER, padding: "4px 8px", textAlign: "center" }}>
+                                <div className="inline-flex items-center justify-center gap-1">
+                                  <span>{r.uom}</span>
+                                  {canSave && rowCid && (
+                                    <CorrectionFlagButton
+                                      marked={isUomMarked}
+                                      onToggle={() => toggleArrivalCorrectionMark(rowCid, "uom")}
+                                      title={isUomMarked ? "Unflag unit" : "Mark unit for correction"}
+                                    />
+                                  )}
+                                </div>
                               </td>
-                              <td style={{ background: "#ffffff", border: reviewFilter === "farm" ? "2px solid #166534" : EXCEL_BORDER, padding: "4px 8px", textAlign: "right", fontWeight: r.farmVal > 0 ? "bold" : "normal", opacity: isFarmActive ? 1 : 0.35 }}>
-                                {displayFarmVal}
+                              <td style={{ background: isFarmMarked ? "#fff7ed" : "#ffffff", border: isFarmMarked ? "2px solid #ea580c" : reviewFilter === "farm" ? "2px solid #166534" : EXCEL_BORDER, padding: "4px 8px", textAlign: "right", fontWeight: r.farmVal > 0 ? "bold" : "normal", opacity: isFarmActive ? 1 : 0.35 }}>
+                                <div className="flex items-center justify-end gap-1">
+                                  <span>{displayFarmVal}</span>
+                                  {canSave && rowCid && isFarmActive && (
+                                    <CorrectionFlagButton
+                                      marked={isFarmMarked}
+                                      onToggle={() => toggleArrivalCorrectionMark(rowCid, "farm_source_volume_kg")}
+                                      title={isFarmMarked ? "Unflag Farm Source volume" : "Mark Farm Source volume for correction"}
+                                    />
+                                  )}
+                                </div>
                               </td>
                               <td style={{ background: "#ffffff", border: reviewFilter === "farm" ? "2px solid #166534" : EXCEL_BORDER, padding: "4px 8px", textAlign: "right", fontSize: 11, color: "#333", opacity: isFarmActive ? 1 : 0.35 }}>
                                 {displayFarmPct}
                               </td>
-                              <td style={{ background: "#ffffff", border: reviewFilter === "other" ? "2px solid #166534" : EXCEL_BORDER, padding: "4px 8px", textAlign: "right", fontWeight: r.otherVal > 0 ? "bold" : "normal", opacity: isOtherActive ? 1 : 0.35 }}>
-                                {displayOtherVal}
+                              <td style={{ background: isOtherMarked || isLocMarked ? "#fff7ed" : "#ffffff", border: isOtherMarked || isLocMarked ? "2px solid #ea580c" : reviewFilter === "other" ? "2px solid #166534" : EXCEL_BORDER, padding: "4px 8px", textAlign: "right", fontWeight: r.otherVal > 0 ? "bold" : "normal", opacity: isOtherActive ? 1 : 0.35 }}>
+                                <div className="flex items-center justify-end gap-1">
+                                  <span>{displayOtherVal}</span>
+                                  {canSave && rowCid && isOtherActive && (
+                                    <CorrectionFlagButton
+                                      marked={isOtherMarked}
+                                      onToggle={() => toggleArrivalCorrectionMark(rowCid, "other_source_volume_kg")}
+                                      title={isOtherMarked ? "Unflag Other Sources volume" : "Mark Other Sources volume for correction"}
+                                    />
+                                  )}
+                                </div>
+                                {isOtherActive && r.otherVal > 0 && r.otherSourceLocation && (
+                                  <div className="flex items-center justify-end gap-1 mt-0.5" style={{ fontSize: 10.5, fontWeight: "normal", color: "#4b5563", lineHeight: 1.2 }}>
+                                    <span>{r.otherSourceLocation}</span>
+                                    {canSave && rowCid && (
+                                      <CorrectionFlagButton
+                                        marked={isLocMarked}
+                                        onToggle={() => toggleArrivalCorrectionMark(rowCid, "origin_province")}
+                                        title={isLocMarked ? "Unflag Other Sources location" : "Mark Other Sources location for correction"}
+                                      />
+                                    )}
+                                  </div>
+                                )}
+                                {isOtherActive && r.otherVal > 0 && !r.otherSourceLocation && (
+                                  <div style={{ fontSize: 10.5, fontWeight: 500, color: "#dc2626", lineHeight: 1.2 }}>
+                                    Location required
+                                  </div>
+                                )}
                               </td>
                               <td style={{ background: "#ffffff", border: reviewFilter === "other" ? "2px solid #166534" : EXCEL_BORDER, padding: "4px 8px", textAlign: "right", fontSize: 11, color: "#333", opacity: isOtherActive ? 1 : 0.35 }}>
                                 {displayOtherPct}
@@ -2122,6 +2776,21 @@ export default function DFTCArrivalInput() {
           </div>
         </div>
 
+        {/* Return for Correction Bar (Reviewer only, shown when fields are marked) */}
+        {canSave && markedCorrections.size > 0 && (
+          <ReturnForCorrectionBar
+            presets={ARRIVAL_CORRECTION_PRESETS}
+            selectedCount={markedCorrections.size}
+            reasonCode={corrReasonCode}
+            onReasonCodeChange={setCorrReasonCode}
+            customReason={corrCustomReason}
+            onCustomReasonChange={setCorrCustomReason}
+            onReturn={handleReturnForCorrection}
+            returning={returningCorrection}
+            onClearSelection={() => setMarkedCorrections(new Map())}
+          />
+        )}
+
         {/* Report Metadata and Final Save */}
         <div className="bg-white rounded-2xl border border-[var(--hw-neutral-200)] shadow-[var(--shadow-xs)] p-4 sm:p-6 space-y-4">
           <div>
@@ -2161,6 +2830,7 @@ export default function DFTCArrivalInput() {
           </div>
 
           <div className="pt-2">
+            {saveNoticeAlert}
             {saveErrorAlert}
             {reportingDateError && (
               <p
@@ -2178,6 +2848,14 @@ export default function DFTCArrivalInput() {
                   setSaveError("Only an Acting Section Head or Division Chief can review and save manual encoded data.");
                   return;
                 }
+                const missingLocations = validateMissingOtherLocations();
+                if (missingLocations.length > 0) {
+                  setSaveError(
+                    `Select an Other Sources location for: ${missingLocations.slice(0, 3).map((m) => m.label).join(", ")}${missingLocations.length > 3 ? ` (+${missingLocations.length - 3} more)` : ""}.`
+                  );
+                  return;
+                }
+                setSaveError("");
                 setConfirmOpen(true);
               }}
               disabled={totalEnteredCount === 0 || isSaving || Boolean(reportingDateError) || !canSave}
@@ -2244,6 +2922,7 @@ export default function DFTCArrivalInput() {
   // ── RENDER DATA INPUT MODE ─────────────────────────────────────────────────
   return (
     <div className="px-3 xs:px-4 sm:px-6 md:px-8 lg:px-10 py-4 sm:py-5 pb-24 md:pb-8 max-w-[1440px] mx-auto" style={{ overflowX: "hidden" }}>
+      {saveNoticeAlert}
       {saveErrorAlert}
       {/* Draft restoration banner */}
       {hasDraft && !draftDismissed && (
@@ -2288,89 +2967,96 @@ export default function DFTCArrivalInput() {
           </div>
           <div className="flex items-center gap-2.5 sm:gap-4 shrink-0">
             <SaveStatusIndicator />
-            <button
-              type="button"
-              onClick={() => {
-                setDataName(`DFTC Arrival Volume — ${effectivePeriodInfo.label}`);
-                setReviewMode(true);
-              }}
-              disabled={totalEnteredCount === 0}
-              className="text-[12.5px] sm:text-[13px] font-semibold text-[var(--hw-green-700)] hover:text-[var(--hw-green-800)] underline cursor-pointer inline-flex items-center gap-1 transition-colors disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap"
-              title="Review Entered Data"
-            >
-              Review ({totalEnteredCount})
-            </button>
+            {canSave ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setDataName(`DFTC Arrival Volume — ${effectivePeriodInfo.label}`);
+                  setReviewMode(true);
+                }}
+                disabled={totalEnteredCount === 0}
+                className="text-[12.5px] sm:text-[13px] font-semibold text-[var(--hw-green-700)] hover:text-[var(--hw-green-800)] underline cursor-pointer inline-flex items-center gap-1 transition-colors disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap"
+                title="Review Entered Data"
+              >
+                Review ({totalEnteredCount})
+              </button>
+            ) : isLockedForReview ? (
+              <span className="text-[12px] font-semibold text-blue-700 whitespace-nowrap">
+                For Review
+              </span>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  const missingLocations = validateMissingOtherLocations();
+                  if (missingLocations.length > 0) {
+                    setSaveError(
+                      `Select an Other Sources location for: ${missingLocations.slice(0, 3).map((m) => m.label).join(", ")}${missingLocations.length > 3 ? ` (+${missingLocations.length - 3} more)` : ""}.`
+                    );
+                    return;
+                  }
+                  setSaveError("");
+                  setReadyModalOpen(true);
+                }}
+                disabled={totalEnteredCount === 0 || submittingReview}
+                className="text-[12.5px] sm:text-[13px] font-semibold text-[var(--hw-green-700)] hover:text-[var(--hw-green-800)] underline cursor-pointer inline-flex items-center gap-1 transition-colors disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap"
+              >
+                Ready for Review ({totalEnteredCount})
+              </button>
+            )}
           </div>
         </div>
-        <p className="text-[12px] text-[var(--hw-neutral-600)] pl-7 sm:pl-8 leading-snug">
-          Record commodity arrival volumes dropped at DFTC ({effectivePeriodInfo.label})
-        </p>
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 pl-7 sm:pl-8">
+          <p className="text-[12px] text-[var(--hw-neutral-600)] leading-snug">
+            Record commodity arrival volumes dropped at Davao Food Terminal Complex (DFTC)
+          </p>
+
+          {/* Editable Date Picker (Acting Section Head: any past/today date; others: today only) */}
+          <div className="flex items-center gap-1.5 bg-white px-2.5 py-1.5 rounded-lg border border-[var(--hw-neutral-200)] shadow-[var(--shadow-xs)] self-start sm:self-auto shrink-0">
+            <Calendar className="w-4 h-4 text-[var(--hw-neutral-500)] shrink-0" />
+            <label htmlFor="arrival-date-picker" className="text-[12px] font-medium text-[var(--hw-neutral-700)] shrink-0">
+              Date:
+            </label>
+            <input
+              id="arrival-date-picker"
+              type="date"
+              min={canSave ? undefined : localToday()}
+              max={localToday()}
+              value={selectedDate}
+              disabled={!canSave}
+              onChange={(e) => handleDateChange(e.target.value)}
+              onBlur={(e) => {
+                if (e.target.value > localToday()) {
+                  handleDateChange(localToday());
+                }
+              }}
+              className={`w-[118px] sm:w-auto text-[12px] sm:text-[13px] font-medium text-[var(--hw-neutral-900)] bg-transparent border-0 focus:outline-none ${canSave ? "cursor-pointer" : "cursor-default"}`}
+            />
+            {canSave && selectedDate !== localToday() && (
+              <button
+                type="button"
+                onClick={() => handleDateChange(localToday())}
+                className="text-[11px] font-semibold text-[var(--hw-green-700)] hover:underline ml-1 cursor-pointer whitespace-nowrap"
+              >
+                Today
+              </button>
+            )}
+          </div>
+        </div>
       </div>
 
-      {/* Tab Navigation for Arrival Market + Editable Date Picker */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pt-1 mb-4">
-        {/* Arrival Market Tabs */}
-        <div className="flex-1 min-w-0 grid grid-cols-1 sm:flex rounded-lg border border-[var(--hw-neutral-200)] overflow-hidden bg-white shadow-[var(--shadow-xs)]">
-          {ARRIVAL_MARKET_TABS.map((tab) => {
-            const active = activeTabId === tab.id;
-            const count = getTabCount(tab.id);
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => setActiveTabId(tab.id)}
-                className={`flex-1 min-w-0 py-2 sm:py-2.5 px-2 sm:px-4 text-[12px] sm:text-[13px] leading-tight font-medium transition-colors text-center cursor-pointer flex items-center justify-center gap-1.5 last:border-r-0 border-r border-[var(--hw-neutral-200)] ${
-                  active
-                    ? "bg-[var(--hw-green-700)] text-white font-semibold"
-                    : "text-[var(--hw-neutral-800)] hover:bg-[var(--hw-neutral-50)]"
-                }`}
-              >
-                <span className="sm:truncate">{tab.label}</span>
-                {count > 0 && (
-                  <span
-                    className={`text-[10px] font-bold px-1.5 py-0.5 rounded-full leading-tight shrink-0 ${
-                      active ? "bg-white/25 text-white" : "bg-emerald-100 text-emerald-800"
-                    }`}
-                  >
-                    {count}
-                  </span>
-                )}
-              </button>
-            );
-          })}
-        </div>
-
-        {/* Editable Date Picker (Acting Section Head: any past/today date; others: today only) */}
-        <div className="flex items-center gap-1.5 bg-white px-2.5 py-1.5 rounded-lg border border-[var(--hw-neutral-200)] shadow-[var(--shadow-xs)] self-end lg:self-auto">
-          <Calendar className="w-4 h-4 text-[var(--hw-neutral-500)] shrink-0" />
-          <label htmlFor="arrival-date-picker" className="text-[12px] font-medium text-[var(--hw-neutral-700)] shrink-0">
-            Date:
-          </label>
-          <input
-            id="arrival-date-picker"
-            type="date"
-            min={canSave ? undefined : localToday()}
-            max={localToday()}
-            value={selectedDate}
-            disabled={!canSave}
-            onChange={(e) => handleDateChange(e.target.value)}
-            onBlur={(e) => {
-              if (e.target.value > localToday()) {
-                handleDateChange(localToday());
-              }
-            }}
-            className={`w-[118px] sm:w-auto text-[12px] sm:text-[13px] font-medium text-[var(--hw-neutral-900)] bg-transparent border-0 focus:outline-none ${canSave ? "cursor-pointer" : "cursor-default"}`}
-          />
-          {canSave && selectedDate !== localToday() && (
-            <button
-              type="button"
-              onClick={() => handleDateChange(localToday())}
-              className="text-[11px] font-semibold text-[var(--hw-green-700)] hover:underline ml-1 cursor-pointer whitespace-nowrap"
-            >
-              Today
-            </button>
-          )}
-        </div>
+      {/* Workflow Status Banner */}
+      <div className="mb-4">
+        <WorkflowStatusBanner
+          status={draftStatus}
+          isReviewer={canSave}
+          submittedBy={submittedForReviewBy}
+          returnedBy={returnedBy}
+          correctionReason={correctionReason}
+          correctionCount={correctionItems.length}
+          needsCorrectionOnly={needsCorrectionOnly}
+          onToggleNeedsCorrection={() => setNeedsCorrectionOnly((prev) => !prev)}
+        />
       </div>
 
       {/* Main Table Card (matching Add Price Data) */}
@@ -2447,6 +3133,12 @@ export default function DFTCArrivalInput() {
           const catCommodities = getAllCommodities(cat).filter((com) => {
             const variants = getVariants(com);
             if (!matchesCommodity(com, variants)) return false;
+            if (needsCorrectionOnly) {
+              return variants.some((v) => {
+                const mf = getMarkedFieldsForVariant(com, v);
+                return Boolean(mf && mf.size > 0);
+              });
+            }
             if (showMode === "entered") {
               return variants.some((v) => hasValue(getField(v.id)));
             }
@@ -2455,7 +3147,7 @@ export default function DFTCArrivalInput() {
 
           if (catCommodities.length === 0) return null;
 
-          const isCol = searchQuery.trim() ? false : collapsed.has(cat.id);
+          const isCol = searchQuery.trim() || needsCorrectionOnly ? false : collapsed.has(cat.id);
           const catEntered = getAllCommodities(cat).reduce(
             (acc, com) => acc + getVariants(com).filter((v) => hasValue(getField(v.id))).length,
             0
@@ -2546,70 +3238,150 @@ export default function DFTCArrivalInput() {
                         {/* Variant Rows */}
                         {!colCom && variants.map((v) => {
                           const f = getField(v.id);
+                          const markedFields = getMarkedFieldsForVariant(com, v);
+                          if (needsCorrectionOnly && (!markedFields || markedFields.size === 0)) {
+                            return null;
+                          }
                           const farmVal = parseFloat(f.farmSource) || 0;
                           const otherVal = parseFloat(f.otherSource) || 0;
                           const combined = farmVal + otherVal;
                           const uom = f.uom || "kg";
+                          const canEditFarm = canSave || (!isLockedForReview && (!isInCorrectionMode || Boolean(markedFields?.has("farm_source_volume_kg"))));
+                          const canEditOther = canSave || (!isLockedForReview && (!isInCorrectionMode || Boolean(markedFields?.has("other_source_volume_kg"))));
+                          const canEditUom = canSave || (!isLockedForReview && (!isInCorrectionMode || Boolean(markedFields?.has("uom"))));
+                          const canEditLoc = canSave || (!isLockedForReview && (!isInCorrectionMode || Boolean(markedFields?.has("origin_province") || markedFields?.has("other_source_volume_kg"))));
+                          const isRowMarked = Boolean(markedFields && markedFields.size > 0);
+                          const entryCid = resolveVariantCommodityId(com, v);
+                          const showEntryFlags = canSave && draftStatus === "for_review" && Boolean(entryCid);
+                          const revFarmMarked = Boolean(showEntryFlags && markedCorrections.has(`${entryCid}::farm_source_volume_kg`));
+                          const revOtherMarked = Boolean(showEntryFlags && markedCorrections.has(`${entryCid}::other_source_volume_kg`));
+                          const revLocMarked = Boolean(showEntryFlags && markedCorrections.has(`${entryCid}::origin_province`));
+                          const revUomMarked = Boolean(showEntryFlags && markedCorrections.has(`${entryCid}::uom`));
+                          const hlFarm = Boolean(markedFields?.has("farm_source_volume_kg") || revFarmMarked);
+                          const hlOther = Boolean(markedFields?.has("other_source_volume_kg") || revOtherMarked);
+                          const hlLoc = Boolean(markedFields?.has("origin_province") || revLocMarked);
+                          const hlUom = Boolean(markedFields?.has("uom") || revUomMarked);
 
                           return (
                             <div key={v.id}>
                               {/* Desktop Grid */}
                               <div
-                                className={`hidden md:grid gap-3 items-center px-4 py-2 border-b border-[var(--hw-neutral-50)] hover:bg-[var(--hw-neutral-50)] transition-colors ${
-                                  hasValue(f) ? "bg-[var(--hw-green-50)]/20" : ""
+                                className={`hidden md:grid gap-3 items-start px-4 py-2.5 border-b border-[var(--hw-neutral-50)] hover:bg-[var(--hw-neutral-50)] transition-colors ${
+                                  isRowMarked || revFarmMarked || revOtherMarked || revLocMarked || revUomMarked ? "bg-orange-50/40 border-l-2 border-l-orange-500" : hasValue(f) ? "bg-[var(--hw-green-50)]/20" : ""
                                 }`}
-                                style={{ gridTemplateColumns: "1fr 90px 130px 130px 120px" }}
+                                style={{ gridTemplateColumns: "1fr 104px 150px 150px 110px" }}
                               >
-                                <div className="pl-6 flex items-center gap-2 min-w-0">
+                                <div className="pl-6 flex items-center gap-2 min-w-0 pt-1.5">
                                   <span className="text-[12px] text-[var(--hw-neutral-800)] truncate">
                                     {v.name}
                                   </span>
                                 </div>
 
-                                <select
-                                  value={uom}
-                                  onChange={(e) => updateUom(v.id, e.target.value)}
-                                  className="h-8 px-2 rounded-lg border border-[var(--hw-neutral-200)] text-[11px] text-[var(--hw-neutral-900)] bg-white focus:outline-none focus:border-[var(--hw-green-700)] cursor-pointer"
-                                >
-                                  {UOM_OPTIONS.map((u) => (
-                                    <option key={u} value={u}>{u}</option>
-                                  ))}
-                                </select>
+                                <div className="flex items-center gap-1 min-w-0">
+                                  <select
+                                    value={uom}
+                                    disabled={!canEditUom}
+                                    onChange={(e) => updateUom(v.id, e.target.value)}
+                                    className={`h-8 flex-1 min-w-0 px-2 rounded-lg border text-[11px] text-[var(--hw-neutral-900)] bg-white focus:outline-none focus:border-[var(--hw-green-700)] ${
+                                      hlUom ? "border-orange-500 ring-1 ring-orange-400" : "border-[var(--hw-neutral-200)]"
+                                    } disabled:bg-[var(--hw-neutral-50)] disabled:text-[var(--hw-neutral-500)] disabled:cursor-not-allowed cursor-pointer`}
+                                  >
+                                    {UOM_OPTIONS.map((u) => (
+                                      <option key={u} value={u}>{u}</option>
+                                    ))}
+                                  </select>
+                                  {showEntryFlags && (
+                                    <CorrectionFlagButton
+                                      marked={revUomMarked}
+                                      onToggle={() => toggleArrivalCorrectionMark(entryCid, "uom")}
+                                      title={revUomMarked ? "Unflag unit" : "Mark unit for correction"}
+                                    />
+                                  )}
+                                </div>
 
                                 {/* Farm Source Input */}
-                                <div className="flex items-center justify-end">
+                                <div className="flex items-center justify-end gap-1">
                                   <input
                                     type="number"
                                     min="0"
                                     step="any"
                                     value={f.farmSource}
+                                    disabled={!canEditFarm}
                                     onKeyDown={(e) => {
                                       if (["e", "E", "+", "-"].includes(e.key)) e.preventDefault();
                                     }}
                                     onChange={(e) => updateVolume(v.id, "farmSource", e.target.value)}
                                     placeholder="0"
-                                    className="w-full max-w-[120px] px-2.5 py-1 text-right rounded-lg border border-[var(--hw-neutral-200)] bg-white text-[12px] text-[var(--hw-neutral-900)] focus:outline-none focus:border-[var(--hw-green-700)]"
+                                    className={`w-full max-w-[116px] px-2.5 py-1 text-right rounded-lg border bg-white text-[12px] text-[var(--hw-neutral-900)] focus:outline-none focus:border-[var(--hw-green-700)] ${
+                                      hlFarm ? "border-orange-500 ring-1 ring-orange-400" : "border-[var(--hw-neutral-200)]"
+                                    } disabled:bg-[var(--hw-neutral-50)] disabled:text-[var(--hw-neutral-500)] disabled:cursor-not-allowed`}
                                   />
+                                  {showEntryFlags && (
+                                    <CorrectionFlagButton
+                                      marked={revFarmMarked}
+                                      onToggle={() => toggleArrivalCorrectionMark(entryCid, "farm_source_volume_kg")}
+                                      title={revFarmMarked ? "Unflag Farm Source volume" : "Mark Farm Source volume for correction"}
+                                    />
+                                  )}
                                 </div>
 
-                                {/* Other Sources Input */}
-                                <div className="flex items-center justify-end">
-                                  <input
-                                    type="number"
-                                    min="0"
-                                    step="any"
-                                    value={f.otherSource}
-                                    onKeyDown={(e) => {
-                                      if (["e", "E", "+", "-"].includes(e.key)) e.preventDefault();
-                                    }}
-                                    onChange={(e) => updateVolume(v.id, "otherSource", e.target.value)}
-                                    placeholder="0"
-                                    className="w-full max-w-[120px] px-2.5 py-1 text-right rounded-lg border border-[var(--hw-neutral-200)] bg-white text-[12px] text-[var(--hw-neutral-900)] focus:outline-none focus:border-[var(--hw-green-700)]"
-                                  />
+                                {/* Other Sources Input + Source Location */}
+                                <div className="flex flex-col items-end gap-1.5 min-w-0">
+                                  <div className="flex items-center justify-end gap-1 w-full">
+                                    <input
+                                      type="number"
+                                      min="0"
+                                      step="any"
+                                      value={f.otherSource}
+                                      disabled={!canEditOther}
+                                      onKeyDown={(e) => {
+                                        if (["e", "E", "+", "-"].includes(e.key)) e.preventDefault();
+                                      }}
+                                      onChange={(e) => updateVolume(v.id, "otherSource", e.target.value)}
+                                      placeholder="0"
+                                      className={`w-full max-w-[116px] px-2.5 py-1 text-right rounded-lg border bg-white text-[12px] text-[var(--hw-neutral-900)] focus:outline-none focus:border-[var(--hw-green-700)] ${
+                                        hlOther ? "border-orange-500 ring-1 ring-orange-400" : "border-[var(--hw-neutral-200)]"
+                                      } disabled:bg-[var(--hw-neutral-50)] disabled:text-[var(--hw-neutral-500)] disabled:cursor-not-allowed`}
+                                    />
+                                    {showEntryFlags && (
+                                      <CorrectionFlagButton
+                                        marked={revOtherMarked}
+                                        onToggle={() => toggleArrivalCorrectionMark(entryCid, "other_source_volume_kg")}
+                                        title={revOtherMarked ? "Unflag Other Sources volume" : "Mark Other Sources volume for correction"}
+                                      />
+                                    )}
+                                  </div>
+                                  <div className="flex items-center justify-end gap-1 w-full">
+                                    <SearchableLocationSelect
+                                      id={`desktop-loc-${v.id}`}
+                                      value={f.otherSourceLocation || ""}
+                                      options={arrivalLocations}
+                                      disabled={!((parseFloat(f.otherSource) || 0) > 0 && canEditLoc)}
+                                      isOpen={openLocationDropdownId === `desktop-${v.id}`}
+                                      onOpenChange={(nextOpen) =>
+                                        setOpenLocationDropdownId(nextOpen ? `desktop-${v.id}` : null)
+                                      }
+                                      onChange={(loc) => updateOtherSourceLocation(v.id, loc)}
+                                      onRequestAddLocation={(prefill) =>
+                                        setAddLocationModal({ variantId: v.id, initialName: prefill || "" })
+                                      }
+                                      error={locationErrors[v.id] || ""}
+                                      ariaLabel={`${v.name} Other Sources location`}
+                                      className="w-full max-w-[116px]"
+                                      triggerClassName={hlLoc ? "border-orange-500 ring-1 ring-orange-400" : ""}
+                                    />
+                                    {showEntryFlags && otherVal > 0 && (
+                                      <CorrectionFlagButton
+                                        marked={revLocMarked}
+                                        onToggle={() => toggleArrivalCorrectionMark(entryCid, "origin_province")}
+                                        title={revLocMarked ? "Unflag Other Sources location" : "Mark Other Sources location for correction"}
+                                      />
+                                    )}
+                                  </div>
                                 </div>
 
                                 {/* Combined Total Display */}
-                                <div className="text-right">
+                                <div className="text-right pt-1.5">
                                   <span className="text-[12px] font-bold text-[var(--hw-neutral-900)]">
                                     {combined > 0 ? `${fmtKg(combined)} ${uom}` : ""}
                                   </span>
@@ -2623,7 +3395,28 @@ export default function DFTCArrivalInput() {
                                   f={f}
                                   onUpdateFarm={(val) => updateVolume(v.id, "farmSource", val)}
                                   onUpdateOther={(val) => updateVolume(v.id, "otherSource", val)}
+                                  onUpdateOtherLocation={(loc) => updateOtherSourceLocation(v.id, loc)}
                                   onUpdateUom={(u) => updateUom(v.id, u)}
+                                  locations={arrivalLocations}
+                                  isLocationOpen={openLocationDropdownId === `mobile-${v.id}`}
+                                  onLocationOpenChange={(nextOpen) =>
+                                    setOpenLocationDropdownId(nextOpen ? `mobile-${v.id}` : null)
+                                  }
+                                  onRequestAddLocation={(prefill) =>
+                                    setAddLocationModal({ variantId: v.id, initialName: prefill || "" })
+                                  }
+                                  locationError={locationErrors[v.id] || ""}
+                                  canEditFarm={canEditFarm}
+                                  canEditOther={canEditOther}
+                                  canEditUom={canEditUom}
+                                  canEditLocation={canEditLoc}
+                                  markedFields={markedFields}
+                                  showEntryFlags={showEntryFlags}
+                                  reviewerFarmMarked={revFarmMarked}
+                                  reviewerOtherMarked={revOtherMarked}
+                                  reviewerLocMarked={revLocMarked}
+                                  reviewerUomMarked={revUomMarked}
+                                  onToggleFlag={(field) => toggleArrivalCorrectionMark(entryCid, field)}
                                 />
                               </div>
                             </div>
@@ -2684,44 +3477,119 @@ export default function DFTCArrivalInput() {
         })}
       </div>
 
-      {/* Bottom Review Bar */}
+      {/* Return for Correction Bar in Entry View (Reviewer only, shown when fields are marked) */}
+      {canSave && draftStatus === "for_review" && markedCorrections.size > 0 && (
+        <div className="mt-5">
+          <ReturnForCorrectionBar
+            presets={ARRIVAL_CORRECTION_PRESETS}
+            selectedCount={markedCorrections.size}
+            reasonCode={corrReasonCode}
+            onReasonCodeChange={setCorrReasonCode}
+            customReason={corrCustomReason}
+            onCustomReasonChange={setCorrCustomReason}
+            onReturn={handleReturnForCorrection}
+            returning={returningCorrection}
+            onClearSelection={() => setMarkedCorrections(new Map())}
+          />
+        </div>
+      )}
+
+      {/* Bottom Review / Ready for Review Bar */}
       <div className="bg-white rounded-2xl border border-[var(--hw-neutral-200)] shadow-[var(--shadow-xs)] p-4 sm:p-5 flex flex-col sm:flex-row items-center justify-between gap-4">
         <div>
           <h3 className="text-[14px] font-bold text-[var(--hw-neutral-900)]">
-            Ready to review entered arrival volume?
+            {canSave
+              ? "Ready to review entered arrival volume?"
+              : isLockedForReview
+                ? "Submitted for review"
+                : draftStatus === "for_correction"
+                  ? "Finished fixing marked fields?"
+                  : "Finished encoding arrival volume?"}
           </h3>
           <p className="text-[12px] text-[var(--hw-neutral-600)] mt-0.5">
             {totalSourceValueCount} source value{totalSourceValueCount === 1 ? "" : "s"} entered across Farm Source and Other Sources.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => {
-            if (!canSave) {
-              setSaveError("Only an Acting Section Head or Division Chief can review and save manual encoded data.");
-              return;
-            }
-            setDataName(`DFTC Arrival Volume — ${effectivePeriodInfo.label}`);
-            setReviewMode(true);
-          }}
-          disabled={totalEnteredCount === 0 || !canSave}
-          title={!canSave ? "Only an Acting Section Head or Division Chief can review and save manual encoded data" : undefined}
-          className="w-full sm:w-auto py-2.5 px-6 rounded-xl bg-[var(--hw-green-700)] text-white text-[13px] font-semibold hover:bg-[var(--hw-green-800)] transition-colors disabled:opacity-40 disabled:cursor-not-allowed shadow-[var(--shadow-xs)] flex items-center justify-center gap-2 cursor-pointer"
-        >
-          <span>Review Entered Data</span>
-          {totalEnteredCount > 0 && (
-            <span className="bg-white/20 px-2 py-0.5 rounded-full text-xs font-bold">
-              {totalSourceValueCount}
-            </span>
-          )}
-        </button>
+        {canSave ? (
+          <button
+            type="button"
+            onClick={() => {
+              setDataName(`DFTC Arrival Volume — ${effectivePeriodInfo.label}`);
+              setReviewMode(true);
+            }}
+            disabled={totalEnteredCount === 0}
+            className="w-full sm:w-auto py-2.5 px-6 rounded-xl bg-[var(--hw-green-700)] text-white text-[13px] font-semibold hover:bg-[var(--hw-green-800)] transition-colors disabled:opacity-40 disabled:cursor-not-allowed shadow-[var(--shadow-xs)] flex items-center justify-center gap-2 cursor-pointer"
+          >
+            <span>Review Entered Data</span>
+            {totalEnteredCount > 0 && (
+              <span className="bg-white/20 px-2 py-0.5 rounded-full text-xs font-bold">
+                {totalSourceValueCount}
+              </span>
+            )}
+          </button>
+        ) : isLockedForReview ? (
+          <span className="text-[13px] font-semibold text-blue-700">
+            Awaiting review by Acting Section Head or Division Chief
+          </span>
+        ) : (
+          <button
+            type="button"
+            onClick={() => {
+              const missingLocations = validateMissingOtherLocations();
+              if (missingLocations.length > 0) {
+                setSaveError(
+                  `Select an Other Sources location for: ${missingLocations.slice(0, 3).map((m) => m.label).join(", ")}${missingLocations.length > 3 ? ` (+${missingLocations.length - 3} more)` : ""}.`
+                );
+                return;
+              }
+              setSaveError("");
+              setReadyModalOpen(true);
+            }}
+            disabled={totalEnteredCount === 0 || submittingReview}
+            className="w-full sm:w-auto py-2.5 px-6 rounded-xl bg-[var(--hw-green-700)] text-white text-[13px] font-semibold hover:bg-[var(--hw-green-800)] transition-colors disabled:opacity-40 disabled:cursor-not-allowed shadow-[var(--shadow-xs)] flex items-center justify-center gap-2 cursor-pointer"
+          >
+            <Send className="w-4 h-4" />
+            <span>{draftStatus === "for_correction" ? "Resubmit for Review" : "Ready for Review"}</span>
+            {totalEnteredCount > 0 && (
+              <span className="bg-white/20 px-2 py-0.5 rounded-full text-xs font-bold">
+                {totalSourceValueCount}
+              </span>
+            )}
+          </button>
+        )}
       </div>
+
+      <ReadyForReviewConfirmModal
+        open={readyModalOpen}
+        onClose={() => setReadyModalOpen(false)}
+        onConfirm={handleConfirmReadyForReview}
+        submitting={submittingReview}
+        dataLabel="Arrival Volume"
+        reportingDate={selectedDate}
+        itemCount={totalEnteredCount}
+        isResubmission={draftStatus === "for_correction"}
+      />
 
       {/* Modals */}
       {addCommodityOpen && (
         <AddCommodityModal
           onClose={() => setAddCommodityOpen(false)}
           onAdd={handleAddCommodity}
+        />
+      )}
+
+      {addLocationModal && (
+        <AddLocationModal
+          initialName={addLocationModal.initialName}
+          existingLocations={arrivalLocations}
+          onClose={() => setAddLocationModal(null)}
+          onAdd={async (newLocName) => {
+            const created = await createArrivalLocation(newLocName);
+            const resolvedName = created?.name || newLocName;
+            if (addLocationModal.variantId) {
+              updateOtherSourceLocation(addLocationModal.variantId, resolvedName);
+            }
+          }}
         />
       )}
 

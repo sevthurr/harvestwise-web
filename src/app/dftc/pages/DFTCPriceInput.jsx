@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo, Fragment } from "react";
-import { useNavigate, useLocation } from "react-router";
+import { useNavigate, useLocation, useSearchParams } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   ChevronDown,
@@ -19,7 +19,8 @@ import {
   Calendar,
   FileText,
   Loader2,
-  RefreshCw
+  RefreshCw,
+  Send
 } from "lucide-react";
 import {
   PRICE_CATEGORIES,
@@ -41,6 +42,14 @@ import { useDftcStaff } from "../../global/hooks/useDftcStaff";
 import { useAuth } from "../../global/contexts/AuthContext";
 import { isPrivilegedDftcPosition, isReviewerStaff } from "../utils/positionAccess";
 import { formatPriceChangeDisplay } from "../../global/utils/priceFormatting";
+import { dftcApi } from "../../../services/api/dftcApi";
+import {
+  CorrectionFlagButton,
+  PRICE_CORRECTION_PRESETS,
+  ReadyForReviewConfirmModal,
+  ReturnForCorrectionBar,
+  WorkflowStatusBanner,
+} from "../components/DraftWorkflowControls";
 
 function hwId(name) {
   return _HW_NAME_TO_ID[name] ?? null;
@@ -685,12 +694,22 @@ function AnalyticsCoverageOverlay({ onClose }) {
 // ─── Review price cell ───────────────────────────────────────────────────────
 /** A price cell that dims a value the user never touched, so the review screen
  *  does not present a previous-day carry as something that will be saved. */
-function ReviewPriceCell({ bg, value, skipped, carriedDate, isFilteredColumn, isDimmed }) {
+function ReviewPriceCell({
+  bg,
+  value,
+  skipped,
+  carriedDate,
+  isFilteredColumn,
+  isDimmed,
+  marked = false,
+  onToggleFlag,
+  flagTitle,
+}) {
   return (
     <td
       style={{
-        background: bg,
-        border: isFilteredColumn ? "2px solid #166534" : "1px solid #999",
+        background: marked ? "#fff7ed" : bg,
+        border: marked ? "2px solid #ea580c" : isFilteredColumn ? "2px solid #166534" : "1px solid #999",
         padding: "4px 8px",
         textAlign: "right",
         fontWeight: value !== null ? "bold" : "normal",
@@ -700,7 +719,16 @@ function ReviewPriceCell({ bg, value, skipped, carriedDate, isFilteredColumn, is
       }}
       title={skipped ? `Carried from ${formatDateLabel(carriedDate)} — not saved unless changed` : undefined}
     >
-      {value !== null ? `₱${fmt(value)}` : ""}
+      <div className="flex items-center justify-end gap-1">
+        <span>{value !== null ? `₱${fmt(value)}` : ""}</span>
+        {onToggleFlag && value !== null && !skipped && (
+          <CorrectionFlagButton
+            marked={marked}
+            onToggle={onToggleFlag}
+            title={flagTitle}
+          />
+        )}
+      </div>
       {skipped && <span className="block text-[9px] font-medium not-italic">from {formatDateLabel(carriedDate)}</span>}
     </td>
   );
@@ -980,15 +1008,68 @@ function DFTCPriceInput() {
   }
   const canFinalize = user ? isPrivilegedDftcPosition(user) : true;
   const location = useLocation();
+  const [searchParams] = useSearchParams();
   const queryClient = useQueryClient();
   const navState = location.state;
+  const initialDateParam = searchParams.get("date");
 
   // Shared commodity catalog — deduplicated across Price Input and Arrival
   // Input through React Query so both pages issue at most one request.
   const { data: catalogData } = useDftcCatalog();
 
-  const [selectedDate, setSelectedDate] = useState(() => navState?.date || manilaTodayIso());
+  const [selectedDate, setSelectedDate] = useState(
+    () => initialDateParam || navState?.reportingDate || navState?.date || manilaTodayIso()
+  );
   const [activeTabId, setActiveTabId] = useState("bangkerohan-retail");
+
+  // Draft review & field-level correction workflow state
+  const [draftStatus, setDraftStatus] = useState("draft");
+  const [workflowVersion, setWorkflowVersion] = useState(1);
+  const [submittedForReviewBy, setSubmittedForReviewBy] = useState(null);
+  const [returnedBy, setReturnedBy] = useState(null);
+  const [correctionReason, setCorrectionReason] = useState(null);
+  const [correctionItems, setCorrectionItems] = useState([]);
+  const [needsCorrectionOnly, setNeedsCorrectionOnly] = useState(false);
+  const [readyModalOpen, setReadyModalOpen] = useState(false);
+  const [submittingReview, setSubmittingReview] = useState(false);
+  const [markedCorrections, setMarkedCorrections] = useState(() => new Map());
+  const [corrReasonCode, setCorrReasonCode] = useState("");
+  const [corrCustomReason, setCorrCustomReason] = useState("");
+  const [returningCorrection, setReturningCorrection] = useState(false);
+
+  const isLockedForReview = !canFinalize && draftStatus === "for_review";
+  const isInCorrectionMode = !canFinalize && draftStatus === "for_correction";
+
+  const applyWorkflowMetaFromDraft = useCallback((data) => {
+    if (!data) return;
+    setDraftStatus(data.status || "draft");
+    setWorkflowVersion(data.workflow_version || 1);
+    setSubmittedForReviewBy(data.submitted_for_review_by || null);
+    setReturnedBy(data.returned_by || null);
+    setCorrectionReason(data.correction_reason || null);
+    setCorrectionItems(Array.isArray(data.correction_items) ? data.correction_items : []);
+  }, []);
+
+  const correctionFieldsByTabAndCid = useMemo(() => {
+    const map = new Map();
+    for (const it of correctionItems) {
+      if (!it?.commodity_id) continue;
+      const srcKey = (it.source_key || it.source_id || "").toLowerCase();
+      const pt = (it.price_type || "").toLowerCase();
+      const tab = MARKET_TABS.find(
+        (t) =>
+          (t.sourceId.toLowerCase() === srcKey ||
+            (srcKey.includes("bankerohan") && t.sourceId.toLowerCase().includes("bankerohan")) ||
+            (srcKey.includes("dftc") && t.sourceId.toLowerCase().includes("dftc"))) &&
+          t.priceType.toLowerCase() === pt
+      );
+      const tabId = tab?.id || activeTabId;
+      const key = `${tabId}::${it.commodity_id}`;
+      if (!map.has(key)) map.set(key, new Set());
+      map.get(key).add(it.field_name);
+    }
+    return map;
+  }, [correctionItems, activeTabId]);
 
   // Single unified state dictionary storing entered fields across ALL market tabs
   const [tabFields, setTabFields] = useState({
@@ -1029,7 +1110,7 @@ function DFTCPriceInput() {
     try { return localStorage.getItem("dftc_price_draft") === "true"; } catch { return false; }
   });
   const [draftDismissed, setDraftDismissed] = useState(false);
-  const [reviewMode, setReviewMode] = useState(false);
+  const [reviewMode, setReviewMode] = useState(() => Boolean(canFinalize && searchParams.get("mode") === "review"));
   const [reviewFilter, setReviewFilter] = useState("all");
   const [volatilityCollapsed, setVolatilityCollapsed] = useState(false);
   const reviewScrollRef = useRef(null);
@@ -1637,6 +1718,7 @@ function DFTCPriceInput() {
     // response for the old day must never land on the new one's form.
     if (draftRef.current.selectedDate !== date) return false;
     setSaveError("");
+    applyWorkflowMetaFromDraft(data);
 
     const remoteDraftToken = data.updated_at || null;
     if (data.encoded_by_user_id || data.encoded_by) {
@@ -2424,6 +2506,14 @@ function DFTCPriceInput() {
         unplaceableRef.current.add(dbId);
         continue;
       }
+      // Do not inject arrival-only commodity-level (variety=NULL) rows as
+      // "Regular" under commodities that already have named varieties in Price Input.
+      if (!item.variety) {
+        const staticCom = PRICE_CATEGORIES.flatMap((c) => c.commodities).find((c) => c.id === row.commodityId);
+        if (staticCom && staticCom.variants.some((v) => v.name !== "Regular" && v.name !== "Base")) {
+          continue;
+        }
+      }
       const identity = variantIdentity(row.commodityName, row.variantName);
       if (identities.has(identity)) continue;
       identities.add(identity);
@@ -2795,6 +2885,7 @@ function DFTCPriceInput() {
           reporting_date: selectedDate,
           encoded_by: encodedBy,
           reviewed_by: reviewedBy,
+          expected_workflow_version: workflowVersion,
         }),
       );
       const count = res?.record_count ?? 0;
@@ -2817,7 +2908,8 @@ function DFTCPriceInput() {
       queryClient.setQueryData(["dftc", "shared-drafts", selectedDate], (current) => (
         current ? { ...current, price: null } : current
       ));
-      queryClient.invalidateQueries({ queryKey: ["dftc", "shared-drafts", selectedDate] });
+      queryClient.invalidateQueries({ queryKey: ["dftc", "shared-drafts"] });
+      queryClient.invalidateQueries({ queryKey: ["dftc", "active-drafts"] });
       queryClient.invalidateQueries({ queryKey: ["dftc", "submissions"] });
       queryClient.invalidateQueries({ queryKey: ["dftc-report-preview"] });
       queryClient.invalidateQueries({ queryKey: ["dftc", "home"] });
@@ -2861,6 +2953,117 @@ function DFTCPriceInput() {
     }
     setSaveError("");
     setConfirmOpen(true);
+  };
+
+  const getMarkedPriceFields = useCallback((tabId, com, v) => {
+    const cid = draftMetaRef.current[tabId]?.get(v.id)?.commodity_id || resolveCommodityId(com, v);
+    if (!cid) return null;
+    return correctionFieldsByTabAndCid.get(`${tabId}::${cid}`) || null;
+  }, [correctionFieldsByTabAndCid]);
+
+  const handleConfirmReadyForReview = async () => {
+    if (isFutureDate(selectedDate)) {
+      setReadyModalOpen(false);
+      setDateError("Reporting date cannot be after today.");
+      return;
+    }
+    if (unaddressedVolatile.length > 0) {
+      setReadyModalOpen(false);
+      setSaveError(
+        `Please provide reasons and notes for all ${unaddressedVolatile.length} flagged commodity price movement(s) before submitting for review.`
+      );
+      return;
+    }
+    setSubmittingReview(true);
+    setSaveError("");
+    try {
+      for (const tab of MARKET_TABS) {
+        for (const [vid, f] of Object.entries(draftRef.current.tabFields[tab.id] || {})) {
+          if (hasValue(f)) {
+            dirtyRef.current.add(`${tab.id}|${vid}`);
+          }
+        }
+      }
+      await pushDraftCells();
+      const updated = await dftcApi.submitPriceDraftForReview({
+        reporting_date: selectedDate,
+        expected_workflow_version: workflowVersion,
+      });
+      applyWorkflowMetaFromDraft(updated);
+      setReadyModalOpen(false);
+      queryClient.invalidateQueries({ queryKey: ["dftc", "shared-drafts"] });
+      queryClient.invalidateQueries({ queryKey: ["dftc", "active-drafts"] });
+      navigate("/dftc/input", {
+        state: {
+          successMsg: `Price Data for ${selectedDate} marked Ready for Review.`,
+        },
+      });
+    } catch (err) {
+      setReadyModalOpen(false);
+      const detail = err?.detail || err?.data?.detail;
+      setSaveError(typeof detail === "string" ? detail : detail?.message || err?.message || "Failed to submit Price Data for review.");
+    } finally {
+      setSubmittingReview(false);
+    }
+  };
+
+  const togglePriceCorrectionMark = (commodityId, tab, fieldName) => {
+    if (!commodityId || !tab) return;
+    const key = `${commodityId}::${tab.sourceId}::${tab.priceType}::${fieldName}`;
+    setMarkedCorrections((prev) => {
+      const next = new Map(prev);
+      if (next.has(key)) next.delete(key);
+      else {
+        next.set(key, {
+          commodity_id: commodityId,
+          source_key: tab.sourceId,
+          price_type: tab.priceType,
+          field_name: fieldName,
+        });
+      }
+      return next;
+    });
+  };
+
+  const handleReturnForCorrection = async () => {
+    if (markedCorrections.size === 0 || returningCorrection) return;
+    setReturningCorrection(true);
+    setSaveError("");
+    try {
+      await pushDraftCells();
+      const presetObj = PRICE_CORRECTION_PRESETS.find((p) => p.code === corrReasonCode);
+      const finalReason =
+        corrReasonCode === "other"
+          ? corrCustomReason.trim() || null
+          : presetObj?.label || null;
+      const items = Array.from(markedCorrections.values()).map((it) => ({
+        ...it,
+        reason_code: corrReasonCode || null,
+        reason_text: finalReason,
+      }));
+      const updated = await dftcApi.returnPriceDraftForCorrection({
+        reporting_date: selectedDate,
+        expected_workflow_version: workflowVersion,
+        correction_reason: finalReason,
+        items,
+      });
+      applyWorkflowMetaFromDraft(updated);
+      setMarkedCorrections(new Map());
+      setCorrReasonCode("");
+      setCorrCustomReason("");
+      queryClient.invalidateQueries({ queryKey: ["dftc", "shared-drafts"] });
+      queryClient.invalidateQueries({ queryKey: ["dftc", "active-drafts"] });
+      navigate("/dftc/input", {
+        state: {
+          successMsg: `Price Data for ${selectedDate} returned for correction (${items.length} ${items.length === 1 ? "field" : "fields"} marked).`,
+        },
+      });
+    } catch (err) {
+      const detail = err?.detail || err?.data?.detail;
+      setSaveError(typeof detail === "string" ? detail : detail?.message || err?.message || "Failed to return Price Data for correction.");
+    } finally {
+      setReturningCorrection(false);
+    }
   };
 
   function SaveStatusIndicator() {
@@ -3100,7 +3303,29 @@ function DFTCPriceInput() {
                         <td style={{ background: DFTC_BG, border: "1px solid #999" }} />
                         <td style={{ background: DFTC_BG, border: "1px solid #999" }} />
                       </tr>
-                      {rows.map((r, ri) => (
+                      {rows.map((r, ri) => {
+                        const rowCid =
+                          draftMetaRef.current["bangkerohan-retail"]?.get(r.v.id)?.commodity_id ||
+                          draftMetaRef.current["bangkerohan-wholesale"]?.get(r.v.id)?.commodity_id ||
+                          draftMetaRef.current["bangkerohan-landing"]?.get(r.v.id)?.commodity_id ||
+                          draftMetaRef.current["dftc-retail"]?.get(r.v.id)?.commodity_id ||
+                          draftMetaRef.current["dftc-wholesale"]?.get(r.v.id)?.commodity_id ||
+                          resolveCommodityId(r.com, r.v);
+                        const flagPropsFor = (tabId, label) => {
+                          if (!canFinalize || !rowCid) return {};
+                          const tabObj = MARKET_TABS.find((t) => t.id === tabId);
+                          if (!tabObj) return {};
+                          const markKey = `${rowCid}::${tabObj.sourceId}::${tabObj.priceType}::prevail_price`;
+                          const marked = markedCorrections.has(markKey);
+                          return {
+                            marked,
+                            onToggleFlag: () => togglePriceCorrectionMark(rowCid, tabObj, "prevail_price"),
+                            flagTitle: marked
+                              ? `Unflag ${label} price`
+                              : `Mark ${label} price for correction`,
+                          };
+                        };
+                        return (
                         <tr key={`${cat.id}-${r.com.id}-${r.v.id}-${ri}`}>
                           <td style={{ background: LEFT_BG, border: "1px solid #999", padding: "4px 8px", textAlign: "center" }}>
                             {r.no}
@@ -3122,6 +3347,7 @@ function DFTCPriceInput() {
                             carriedDate={r.carriedDate}
                             isFilteredColumn={reviewFilter === "bangkerohan-landing"}
                             isDimmed={reviewFilter !== "all" && reviewFilter !== "bangkerohan-landing"}
+                            {...flagPropsFor("bangkerohan-landing", "Bankerohan Landing")}
                           />
                           <ReviewPriceCell
                             bg={BANK_BG}
@@ -3130,6 +3356,7 @@ function DFTCPriceInput() {
                             carriedDate={r.carriedDate}
                             isFilteredColumn={reviewFilter === "bangkerohan-wholesale"}
                             isDimmed={reviewFilter !== "all" && reviewFilter !== "bangkerohan-wholesale"}
+                            {...flagPropsFor("bangkerohan-wholesale", "Bankerohan Wholesale")}
                           />
                           <ReviewPriceCell
                             bg={BANK_BG}
@@ -3138,6 +3365,7 @@ function DFTCPriceInput() {
                             carriedDate={r.carriedDate}
                             isFilteredColumn={reviewFilter === "bangkerohan-retail"}
                             isDimmed={reviewFilter !== "all" && reviewFilter !== "bangkerohan-retail"}
+                            {...flagPropsFor("bangkerohan-retail", "Bankerohan Retail")}
                           />
                           <ReviewPriceCell
                             bg={DFTC_BG}
@@ -3146,6 +3374,7 @@ function DFTCPriceInput() {
                             carriedDate={r.carriedDate}
                             isFilteredColumn={reviewFilter === "dftc-wholesale"}
                             isDimmed={reviewFilter !== "all" && reviewFilter !== "dftc-wholesale"}
+                            {...flagPropsFor("dftc-wholesale", "DFTC Wholesale")}
                           />
                           <ReviewPriceCell
                             bg={DFTC_BG}
@@ -3154,9 +3383,11 @@ function DFTCPriceInput() {
                             carriedDate={r.carriedDate}
                             isFilteredColumn={reviewFilter === "dftc-retail"}
                             isDimmed={reviewFilter !== "all" && reviewFilter !== "dftc-retail"}
+                            {...flagPropsFor("dftc-retail", "DFTC Retail")}
                           />
                         </tr>
-                      ))}
+                        );
+                      })}
                     </React.Fragment>
                   ))
                 )}
@@ -3302,6 +3533,23 @@ function DFTCPriceInput() {
             onChange={(e) => setDataName(e.target.value)}
             className="w-full px-3 py-2.5 rounded-xl border border-[var(--hw-neutral-200)] bg-white text-[13px] text-[var(--hw-neutral-900)] focus:outline-none focus:border-[var(--hw-green-700)] mb-4"
           />
+
+          {/* Return for Correction Bar (Reviewer only, shown when fields are marked) */}
+          {canFinalize && markedCorrections.size > 0 && (
+            <div className="mb-4">
+              <ReturnForCorrectionBar
+                presets={PRICE_CORRECTION_PRESETS}
+                selectedCount={markedCorrections.size}
+                reasonCode={corrReasonCode}
+                onReasonCodeChange={setCorrReasonCode}
+                customReason={corrCustomReason}
+                onCustomReasonChange={setCorrCustomReason}
+                onReturn={handleReturnForCorrection}
+                returning={returningCorrection}
+                onClearSelection={() => setMarkedCorrections(new Map())}
+              />
+            </div>
+          )}
 
           {/* Under Report Data Name: Searchable dropdowns for DFTC personnel who encoded and reviewed the data */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-5 pt-1">
@@ -3505,37 +3753,68 @@ function DFTCPriceInput() {
           </div>
           <div className="flex items-center gap-2.5 sm:gap-4 shrink-0">
             <SaveStatusIndicator />
-            {/* Top Hyperlink button navigating directly to review mode like the bottom button */}
-            <button
-              type="button"
-              onClick={() => {
-                if (!canFinalize) {
-                  setSaveError("Only an Acting Section Head or Division Chief can review and save manual encoded data.");
-                  return;
-                }
-                setDataName(`DFTC Price Monitoring — ${formatDateLabel(selectedDate)}`);
-                setReviewMode(true);
-              }}
-              disabled={totalEnteredCount === 0 || !canFinalize}
-              className="text-[12.5px] sm:text-[13px] font-semibold text-[var(--hw-green-700)] hover:text-[var(--hw-green-800)] underline cursor-pointer inline-flex items-center gap-1.5 transition-colors disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap"
-              title={!canFinalize ? "Only an Acting Section Head or Division Chief can review and save manual encoded data" : "Review Entered Data"}
-            >
-              {flaggedVolatileCount > 0 ? (
-                <>
-                  <span>Review ({totalEnteredCount})</span>
-                  <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--hw-neutral-600)] px-1.5 py-0.5 no-underline">
-                    <AlertCircle className="w-3 h-3 text-amber-600 shrink-0" />
-                    <span>{flaggedVolatileCount} with significant price movement</span>
-                  </span>
-                </>
-              ) : (
-                `Review (${totalEnteredCount})`
-              )}
-            </button>
+            {canFinalize ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setDataName(`DFTC Price Monitoring — ${formatDateLabel(selectedDate)}`);
+                  setReviewMode(true);
+                }}
+                disabled={totalEnteredCount === 0}
+                className="text-[12.5px] sm:text-[13px] font-semibold text-[var(--hw-green-700)] hover:text-[var(--hw-green-800)] underline cursor-pointer inline-flex items-center gap-1.5 transition-colors disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap"
+                title="Review Entered Data"
+              >
+                {flaggedVolatileCount > 0 ? (
+                  <>
+                    <span>Review ({totalEnteredCount})</span>
+                    <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--hw-neutral-600)] px-1.5 py-0.5 no-underline">
+                      <AlertCircle className="w-3 h-3 text-amber-600 shrink-0" />
+                      <span>{flaggedVolatileCount} with significant price movement</span>
+                    </span>
+                  </>
+                ) : (
+                  `Review (${totalEnteredCount})`
+                )}
+              </button>
+            ) : isLockedForReview ? (
+              <span className="text-[12px] font-semibold text-blue-700 whitespace-nowrap">
+                For Review
+              </span>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  if (unaddressedVolatile.length > 0) {
+                    setSaveError(
+                      `Please provide reasons and notes for all ${unaddressedVolatile.length} flagged commodity price movement(s) before submitting for review.`
+                    );
+                    return;
+                  }
+                  setSaveError("");
+                  setReadyModalOpen(true);
+                }}
+                disabled={totalEnteredCount === 0 || submittingReview}
+                className="text-[12.5px] sm:text-[13px] font-semibold text-[var(--hw-green-700)] hover:text-[var(--hw-green-800)] underline cursor-pointer inline-flex items-center gap-1.5 transition-colors disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap"
+              >
+                Ready for Review ({totalEnteredCount})
+              </button>
+            )}
           </div>
         </div>
 
         {/* Tab Navigation for Markets & Price Types + Editable Date Picker (no future dates) */}
+        <div className="mb-3">
+          <WorkflowStatusBanner
+            status={draftStatus}
+            isReviewer={canFinalize}
+            submittedBy={submittedForReviewBy}
+            returnedBy={returnedBy}
+            correctionReason={correctionReason}
+            correctionCount={correctionItems.length}
+            needsCorrectionOnly={needsCorrectionOnly}
+            onToggleNeedsCorrection={() => setNeedsCorrectionOnly((prev) => !prev)}
+          />
+        </div>
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pt-1">
           {/* Market / Price-Type Tabs filling available width before the date button */}
           <div className="flex-1 min-w-0 grid grid-cols-6 sm:flex rounded-lg border border-[var(--hw-neutral-200)] overflow-hidden bg-white shadow-[var(--shadow-xs)]">
@@ -3683,6 +3962,12 @@ function DFTCPriceInput() {
           const catCommodities = getAllCommodities(cat).filter((com) => {
             const variants = getVariants(com);
             if (!matchesCommodity(com, variants)) return false;
+            if (needsCorrectionOnly) {
+              return variants.some((v) => {
+                const mf = getMarkedPriceFields(activeTabId, com, v);
+                return Boolean(mf && mf.size > 0);
+              });
+            }
             if (showMode === "entered") {
               return variants.some((v) => hasValue(getField(activeTabId, v.id)));
             }
@@ -3690,7 +3975,7 @@ function DFTCPriceInput() {
           });
           if (catCommodities.length === 0) return null;
 
-          const isCol = searchQuery.trim() ? false : collapsed.has(cat.id);
+          const isCol = searchQuery.trim() || needsCorrectionOnly ? false : collapsed.has(cat.id);
           const catEntered = getAllCommodities(cat).reduce((acc, com) =>
             acc + getVariants(com).filter((v) => hasValue(getField(activeTabId, v.id))).length, 0);
 
@@ -3716,7 +4001,7 @@ function DFTCPriceInput() {
 
               {!isCol && catCommodities.map((com) => {
                 const variants = getVariants(com).filter((v) => matchesVariant(com, v));
-                const colCom = searchQuery.trim() ? false : collapsedComs.has(com.id);
+                const colCom = searchQuery.trim() || needsCorrectionOnly ? false : collapsedComs.has(com.id);
                 return (
                   <div key={com.id} className="border-b border-[var(--hw-neutral-100)] last:border-0">
                     {/* Commodity Header */}
@@ -3756,11 +4041,26 @@ function DFTCPriceInput() {
                     {/* Variant Rows */}
                     {!colCom && variants.map((v) => {
                       const f = getField(activeTabId, v.id);
+                      const markedFields = getMarkedPriceFields(activeTabId, com, v);
+                      if (needsCorrectionOnly && (!markedFields || markedFields.size === 0)) {
+                        return null;
+                      }
+                      const canEditPrice = canFinalize || (!isLockedForReview && (!isInCorrectionMode || Boolean(markedFields?.has("prevail_price"))));
+                      const canEditUom = canFinalize || (!isLockedForReview && (!isInCorrectionMode || Boolean(markedFields?.has("uom"))));
+                      const canEditVol = canFinalize || (!isLockedForReview && (!isInCorrectionMode || Boolean(markedFields?.has("volatility_reason") || markedFields?.has("prevail_price"))));
+                      const isRowMarked = Boolean(markedFields && markedFields.size > 0);
+                      const entryCid = draftMetaRef.current[activeTabId]?.get(v.id)?.commodity_id || resolveCommodityId(com, v);
+                      const activeTabObj = MARKET_TABS.find((t) => t.id === activeTabId);
+                      const showEntryFlags = canFinalize && draftStatus === "for_review" && Boolean(entryCid && activeTabObj && hasValue(f));
+                      const reviewerPriceMarked = Boolean(showEntryFlags && markedCorrections.has(`${entryCid}::${activeTabObj.sourceId}::${activeTabObj.priceType}::prevail_price`));
+                      const reviewerUomMarked = Boolean(showEntryFlags && markedCorrections.has(`${entryCid}::${activeTabObj.sourceId}::${activeTabObj.priceType}::uom`));
+                      const highlightPrice = Boolean(markedFields?.has("prevail_price") || reviewerPriceMarked);
+                      const highlightUom = Boolean(markedFields?.has("uom") || reviewerUomMarked);
                       return (
                         <div key={v.id}>
                           {/* Desktop Grid */}
                           <div
-                            className={`hidden md:grid gap-2 items-center px-4 py-2 border-b border-[var(--hw-neutral-50)] hover:bg-[var(--hw-neutral-50)] transition-colors ${hasValue(f) ? "bg-[var(--hw-green-50)]/20" : ""}`}
+                            className={`hidden md:grid gap-2 items-center px-4 py-2 border-b border-[var(--hw-neutral-50)] hover:bg-[var(--hw-neutral-50)] transition-colors ${isRowMarked || reviewerPriceMarked || reviewerUomMarked ? "bg-orange-50/40 border-l-2 border-l-orange-500" : hasValue(f) ? "bg-[var(--hw-green-50)]/20" : ""}`}
                             style={{ gridTemplateColumns: "1fr 88px repeat(5, 78px) 76px 76px 84px" }}
                           >
                             <div
@@ -3774,18 +4074,36 @@ function DFTCPriceInput() {
                               )}
                             </div>
 
-                            <select
-                              value={f.uom || "kg"}
-                              onChange={(e) => updateUom(v.id, e.target.value)}
-                              className="h-8 px-2 rounded-lg border border-[var(--hw-neutral-200)] text-[11px] text-[var(--hw-neutral-900)] bg-white focus:outline-none focus:border-[var(--hw-green-700)]"
-                            >
-                              {UOM_OPTIONS.map((u) => <option key={u}>{u}</option>)}
-                            </select>
+                            <div className="flex items-center gap-1 min-w-0">
+                              <select
+                                value={f.uom || "kg"}
+                                disabled={!canEditUom}
+                                onChange={(e) => updateUom(v.id, e.target.value)}
+                                className={`h-8 flex-1 min-w-0 px-1.5 rounded-lg border text-[11px] text-[var(--hw-neutral-900)] bg-white focus:outline-none focus:border-[var(--hw-green-700)] ${
+                                  highlightUom ? "border-orange-500 ring-1 ring-orange-400" : "border-[var(--hw-neutral-200)]"
+                                } disabled:bg-[var(--hw-neutral-50)] disabled:text-[var(--hw-neutral-500)] disabled:cursor-not-allowed`}
+                              >
+                                {UOM_OPTIONS.map((u) => <option key={u}>{u}</option>)}
+                              </select>
+                              {showEntryFlags && (
+                                <CorrectionFlagButton
+                                  marked={reviewerUomMarked}
+                                  onToggle={() => togglePriceCorrectionMark(entryCid, activeTabObj, "uom")}
+                                  title={reviewerUomMarked ? "Unflag unit of measure" : "Mark unit of measure for correction"}
+                                />
+                              )}
+                            </div>
 
                             {f.samples.map((s, i) => (
                               <div
                                 key={i}
-                                className="flex items-center border border-[var(--hw-neutral-200)] rounded-lg overflow-hidden focus-within:border-[var(--hw-green-600)] bg-white h-8"
+                                className={`flex items-center border rounded-lg overflow-hidden focus-within:border-[var(--hw-green-600)] h-8 ${
+                                  highlightPrice
+                                    ? "border-orange-500 ring-1 ring-orange-400 bg-white"
+                                    : !canEditPrice
+                                      ? "border-[var(--hw-neutral-200)] bg-[var(--hw-neutral-50)]"
+                                      : "border-[var(--hw-neutral-200)] bg-white"
+                                }`}
                               >
                                 <span className="px-1.5 text-[10px] text-[var(--hw-neutral-500)] border-r border-[var(--hw-neutral-200)] h-full flex items-center shrink-0">₱</span>
                                 <input
@@ -3793,12 +4111,13 @@ function DFTCPriceInput() {
                                   min="0"
                                   step="0.01"
                                   value={s}
+                                  disabled={!canEditPrice}
                                   onKeyDown={(e) => {
                                     if (["e", "E", "+", "-"].includes(e.key)) e.preventDefault();
                                   }}
                                   onChange={(e) => updateSample(v.id, i, e.target.value)}
                                   placeholder="0.00"
-                                  className="w-full px-1 text-[11px] text-[var(--hw-neutral-900)] focus:outline-none min-w-0 bg-transparent text-right pr-1.5"
+                                  className="w-full px-1 text-[11px] text-[var(--hw-neutral-900)] focus:outline-none min-w-0 bg-transparent text-right pr-1.5 disabled:text-[var(--hw-neutral-500)] disabled:cursor-not-allowed"
                                   style={{ MozAppearance: "textfield" }}
                                 />
                               </div>
@@ -3816,10 +4135,25 @@ function DFTCPriceInput() {
                               </span>
                             </div>
 
-                            <div className={`h-8 flex items-center justify-center rounded-lg border px-1 ${f.prevailing !== null ? "bg-[var(--hw-green-50)] border-[var(--hw-green-300)]" : "bg-[var(--hw-neutral-50)] border-[var(--hw-neutral-200)]"}`}>
-                              <span className={`text-[11px] font-bold ${f.prevailing !== null ? "text-[var(--hw-green-800)]" : "text-[var(--hw-neutral-300)] font-normal"}`}>
-                                {f.prevailing !== null ? `₱${fmt(f.prevailing)}` : "—"}
-                              </span>
+                            <div className="flex items-center gap-1 min-w-0">
+                              <div className={`h-8 flex-1 min-w-0 flex items-center justify-center rounded-lg border px-1 ${
+                                highlightPrice
+                                  ? "bg-orange-50 border-orange-500 ring-1 ring-orange-400"
+                                  : f.prevailing !== null
+                                    ? "bg-[var(--hw-green-50)] border-[var(--hw-green-300)]"
+                                    : "bg-[var(--hw-neutral-50)] border-[var(--hw-neutral-200)]"
+                              }`}>
+                                <span className={`text-[11px] font-bold ${highlightPrice ? "text-orange-800" : f.prevailing !== null ? "text-[var(--hw-green-800)]" : "text-[var(--hw-neutral-300)] font-normal"}`}>
+                                  {f.prevailing !== null ? `₱${fmt(f.prevailing)}` : "—"}
+                                </span>
+                              </div>
+                              {showEntryFlags && (
+                                <CorrectionFlagButton
+                                  marked={reviewerPriceMarked}
+                                  onToggle={() => togglePriceCorrectionMark(entryCid, activeTabObj, "prevail_price")}
+                                  title={reviewerPriceMarked ? "Unflag price values" : `Mark ${activeTabObj.shortLabel || activeTabObj.label} price for correction`}
+                                />
+                              )}
                             </div>
                           </div>
 
@@ -3878,12 +4212,13 @@ function DFTCPriceInput() {
                                       </label>
                                       <select
                                         value={f.volatilityReasonId || ""}
+                                        disabled={!canEditVol}
                                         onChange={(e) => updateVolatilityReason(v.id, e.target.value)}
                                         className={`w-full h-8 px-2.5 rounded-lg border text-[11.5px] bg-white text-[var(--hw-neutral-900)] focus:outline-none transition-colors ${
                                           f.isVolatilityFlagged && !f.volatilityReasonId
                                             ? "border-red-400 focus:border-red-500 bg-red-50/20"
                                             : "border-[var(--hw-neutral-200)] focus:border-[var(--hw-green-700)]"
-                                        }`}
+                                        } disabled:bg-[var(--hw-neutral-50)] disabled:text-[var(--hw-neutral-500)] disabled:cursor-not-allowed`}
                                       >
                                         <option value="">-- Select reason for price change --</option>
                                         {sortedVolatilityCategories.map((cat) => (
@@ -4016,6 +4351,23 @@ function DFTCPriceInput() {
         })}
       </div>
 
+      {/* Return for Correction Bar in Entry View (Reviewer only, shown when fields are marked) */}
+      {canFinalize && draftStatus === "for_review" && markedCorrections.size > 0 && (
+        <div className="mt-5">
+          <ReturnForCorrectionBar
+            presets={PRICE_CORRECTION_PRESETS}
+            selectedCount={markedCorrections.size}
+            reasonCode={corrReasonCode}
+            onReasonCodeChange={setCorrReasonCode}
+            customReason={corrCustomReason}
+            onCustomReasonChange={setCorrCustomReason}
+            onReturn={handleReturnForCorrection}
+            returning={returningCorrection}
+            onClearSelection={() => setMarkedCorrections(new Map())}
+          />
+        </div>
+      )}
+
       {/* Bottom Review Action Button */}
       <div
         ref={bottomReviewRef}
@@ -4023,41 +4375,83 @@ function DFTCPriceInput() {
       >
         <div className="text-center sm:text-left">
           <p className="text-[14px] font-semibold text-[var(--hw-neutral-900)]">
-            Ready to review entered price data?
+            {canFinalize
+              ? "Ready to review entered price data?"
+              : isLockedForReview
+                ? "Submitted for review"
+                : draftStatus === "for_correction"
+                  ? "Finished fixing marked fields?"
+                  : "Finished encoding price data?"}
           </p>
           <p className="text-[12px] text-[var(--hw-neutral-600)] mt-0.5">
             {totalEnteredCount === 0
-              ? "Enter sample prices above to review and save."
+              ? "Enter sample prices above to continue."
               : `${totalEnteredCount} price ${totalEnteredCount === 1 ? "record entered" : "records entered"} across all markets.`}
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => {
-            if (!canFinalize) {
-              setSaveError("Only an Acting Section Head or Division Chief can review and save manual encoded data.");
-              return;
-            }
-            setDataName(`DFTC Price Monitoring — ${formatDateLabel(selectedDate)}`);
-            setReviewMode(true);
-          }}
-          disabled={totalEnteredCount === 0 || !canFinalize}
-          className="w-full sm:w-auto py-2.5 px-6 rounded-xl bg-[var(--hw-green-700)] text-white text-[13px] font-semibold hover:bg-[var(--hw-green-800)] transition-colors disabled:opacity-40 disabled:cursor-not-allowed shadow-[var(--shadow-xs)] flex items-center justify-center gap-2 cursor-pointer"
-          title={!canFinalize ? "Only an Acting Section Head or Division Chief can review and save manual encoded data" : undefined}
-        >
-          <span>Review Entered Data</span>
-          {skippedCarriedCount > 0 && (
-            <span className="text-[11px] font-medium text-amber-700 whitespace-nowrap">
-              {skippedCarriedCount} carried from {formatDateLabel(carriedDate)} will be skipped
-            </span>
-          )}
-          {totalEnteredCount > 0 && (
-            <span className="bg-white/20 px-2 py-0.5 rounded-full text-xs font-bold">
-              {totalEnteredCount}
-            </span>
-          )}
-        </button>
+        {canFinalize ? (
+          <button
+            type="button"
+            onClick={() => {
+              setDataName(`DFTC Price Monitoring — ${formatDateLabel(selectedDate)}`);
+              setReviewMode(true);
+            }}
+            disabled={totalEnteredCount === 0}
+            className="w-full sm:w-auto py-2.5 px-6 rounded-xl bg-[var(--hw-green-700)] text-white text-[13px] font-semibold hover:bg-[var(--hw-green-800)] transition-colors disabled:opacity-40 disabled:cursor-not-allowed shadow-[var(--shadow-xs)] flex items-center justify-center gap-2 cursor-pointer"
+          >
+            <span>Review Entered Data</span>
+            {skippedCarriedCount > 0 && (
+              <span className="text-[11px] font-medium text-amber-700 whitespace-nowrap">
+                {skippedCarriedCount} carried from {formatDateLabel(carriedDate)} will be skipped
+              </span>
+            )}
+            {totalEnteredCount > 0 && (
+              <span className="bg-white/20 px-2 py-0.5 rounded-full text-xs font-bold">
+                {totalEnteredCount}
+              </span>
+            )}
+          </button>
+        ) : isLockedForReview ? (
+          <span className="text-[13px] font-semibold text-blue-700">
+            Awaiting review by Acting Section Head or Division Chief
+          </span>
+        ) : (
+          <button
+            type="button"
+            onClick={() => {
+              if (unaddressedVolatile.length > 0) {
+                setSaveError(
+                  `Please provide reasons and notes for all ${unaddressedVolatile.length} flagged commodity price movement(s) before submitting for review.`
+                );
+                return;
+              }
+              setSaveError("");
+              setReadyModalOpen(true);
+            }}
+            disabled={totalEnteredCount === 0 || submittingReview}
+            className="w-full sm:w-auto py-2.5 px-6 rounded-xl bg-[var(--hw-green-700)] text-white text-[13px] font-semibold hover:bg-[var(--hw-green-800)] transition-colors disabled:opacity-40 disabled:cursor-not-allowed shadow-[var(--shadow-xs)] flex items-center justify-center gap-2 cursor-pointer"
+          >
+            <Send className="w-4 h-4" />
+            <span>{draftStatus === "for_correction" ? "Resubmit for Review" : "Ready for Review"}</span>
+            {totalEnteredCount > 0 && (
+              <span className="bg-white/20 px-2 py-0.5 rounded-full text-xs font-bold">
+                {totalEnteredCount}
+              </span>
+            )}
+          </button>
+        )}
       </div>
+
+      <ReadyForReviewConfirmModal
+        open={readyModalOpen}
+        onClose={() => setReadyModalOpen(false)}
+        onConfirm={handleConfirmReadyForReview}
+        submitting={submittingReview}
+        dataLabel="Price Data"
+        reportingDate={selectedDate}
+        itemCount={totalEnteredCount}
+        isResubmission={draftStatus === "for_correction"}
+      />
 
       {/* Modals */}
       {addCommodityOpen && <AddCommodityModal onClose={() => setAddCommodityOpen(false)} onAdd={handleAddCommodity} />}

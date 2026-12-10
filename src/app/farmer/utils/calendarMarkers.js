@@ -10,6 +10,25 @@
 import { toCamelCase } from "../../global/utils/apiTransforms";
 import { parseLocalDate } from "./formatters";
 
+export function firstFourteenWeatherForecasts(response) {
+  const forecasts = Array.isArray(response)
+    ? response
+    : response?.daily_forecasts || [];
+  const forecastsByDate = new Map();
+
+  forecasts.forEach((forecast) => {
+    const forecastDate = String(forecast?.date || forecast?.weather_date || "").slice(0, 10);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(forecastDate) && !forecastsByDate.has(forecastDate)) {
+      forecastsByDate.set(forecastDate, forecast);
+    }
+  });
+
+  return Array.from(forecastsByDate.entries())
+    .sort(([dateA], [dateB]) => dateA.localeCompare(dateB))
+    .slice(0, 14)
+    .map(([, forecast]) => forecast);
+}
+
 /** Map a forecast row onto a single icon class. */
 export function forecastMarkerType(f) {
   const condition = String(f.suitability || f.weather_condition || "").toLowerCase();
@@ -148,6 +167,39 @@ export function buildCalendarMarkers(
   return markers;
 }
 
+export function plantingAdvisoriesForMonth(items, year, month) {
+  const monthPrefix = `${year}-${String(month).padStart(2, "0")}-`;
+  return (items || []).filter(
+    (item) =>
+      typeof item?.candidate_date === "string" &&
+      item.candidate_date.startsWith(monthPrefix),
+  );
+}
+
+export function recommendedOpportunitiesForMonth(items, year, month) {
+  return plantingAdvisoriesForMonth(items, year, month).filter(
+    (item) =>
+      item?.advisory_category === "Recommended" &&
+      item?.status === "evaluated" &&
+      item?.is_top10 !== false,
+  );
+}
+
+export function addOpportunityMarkers(markers, items, year, month) {
+  const updated = { ...markers };
+  plantingAdvisoriesForMonth(items, year, month).forEach((item) => {
+    const day = Number(item.candidate_date.slice(8, 10));
+    if (!Number.isInteger(day) || day < 1 || day > 31) return;
+    if (!updated[day]) updated[day] = {};
+    const advisories = updated[day].advisories || [];
+    updated[day] = {
+      ...updated[day],
+      advisories: [...advisories, item],
+    };
+  });
+  return updated;
+}
+
 export const DAY_LABELS = [
   { key: "farmer.calendar.days.sun", fallback: "Sun" },
   { key: "farmer.calendar.days.mon", fallback: "Mon" },
@@ -178,4 +230,4 @@ export const firstWeekday = (year, month) => new Date(year, month - 1, 1).getDay
  * calendar on the first empty day.
  */
 export const hasAnyMarker = (m) =>
-  !!(m && (m.crop || m.weather || m.event || m.payday));
+  !!(m && (m.crop || m.advisories?.length || m.recommendations?.length || m.weather || m.event || m.payday));

@@ -3,7 +3,6 @@ import { useParams, useNavigate } from "react-router";
 import { useQuery } from "@tanstack/react-query";
 import { ChevronLeft, ChevronRight, AlertCircle, Loader2, Info } from "lucide-react";
 import { useAuth } from "../../global/contexts/AuthContext";
-import { isPrivilegedDftcPosition } from "../utils/positionAccess";
 import { apiGet, parseResponse } from "../../global/api";
 import { DFTC_DAILY_CACHE_TIME } from "../../global/hooks/dftcWorkspaceQueries";
 import { formatMarketName, formatDateOrMonth } from "./dftcSavedDatasets";
@@ -310,27 +309,17 @@ function DFTCSubmissionDetail() {
     const formattedStatus = apiSubmission.status
       ? apiSubmission.status.charAt(0).toUpperCase() + apiSubmission.status.slice(1).toLowerCase()
       : "Saved";
-    let storedPersonnel = null;
-    try {
-      if (apiSubmission.reporting_date) {
-        storedPersonnel = JSON.parse(localStorage.getItem(`dftc_report_personnel_${apiSubmission.reporting_date}`));
-      }
-    } catch {}
-
     const submitterFullName = apiSubmission.saved_by
-      || (isManual && storedPersonnel?.reviewedBy)
       || apiSubmission.submitted_by_name
       || apiSubmission.submitter_name
       || (apiSubmission.user ? `${apiSubmission.user.first_name || ""} ${apiSubmission.user.last_name || ""}`.trim() : null)
       || "DFTC Personnel";
 
     const encoderFullName = apiSubmission.encoded_by
-      || (isManual && storedPersonnel?.encodedBy)
       || apiSubmission.encoded_by_name
-      || submitterFullName;
+      || null;
 
     const reviewerFullName = apiSubmission.reviewed_by
-      || (isManual && storedPersonnel?.reviewedBy)
       || null;
 
     const approverFullName = apiSubmission.approved_by || null;
@@ -472,7 +461,6 @@ function DFTCSubmissionDetail() {
   const showValidation = effectiveStatus === "Saved";
   const isManual = ds.entryMethod === "Manual Input";
   const isGeneratedReport = Boolean(ds.isGeneratedReport || ds.entryMethod === "Generated Report");
-  const canUpsert = isPrivilegedDftcPosition(user);
 
   const commonAuditRows = [
     ["Encoded By", ds.encodedBy || "—"],
@@ -619,39 +607,6 @@ function DFTCSubmissionDetail() {
         </div>
       )}
 
-      {/* Edit Saved Entry — privileged DFTC positions only */}
-      {effectiveStatus === "Saved" && canUpsert && !isGeneratedReport && (
-        <div className={`${cardCls} p-4 space-y-3`}>
-          <div>
-            <p className="text-[14px] font-semibold text-[var(--hw-neutral-900)]">Edit Saved Entry</p>
-            <p className="text-[13px] text-[var(--hw-neutral-600)] mt-0.5">
-              Re-submit data for this entry. The upsert will overwrite existing records for the same date and source.
-            </p>
-          </div>
-          <button
-            onClick={() =>
-              navigate(
-                isManual
-                  ? isArrival
-                    ? "/dftc/arrival-input"
-                    : "/dftc/price-input"
-                  : "/dftc/upload",
-                isManual && apiSubmission?.reporting_date
-                  ? { state: { date: apiSubmission.reporting_date } }
-                  : undefined
-              )
-            }
-            className="w-full py-2.5 bg-[var(--hw-green-700)] text-white rounded-xl text-[13px] font-medium hover:bg-[var(--hw-green-800)] transition-colors cursor-pointer"
-          >
-            {isManual
-              ? isArrival
-                ? "Edit in Arrival Input"
-                : "Edit in Price Input"
-              : "Re-upload File"}
-          </button>
-        </div>
-      )}
-
       {/* Saved Records */}
       {showValidation && (
         <div className={`${cardCls} overflow-hidden`}>
@@ -679,10 +634,10 @@ function DFTCSubmissionDetail() {
                 <>
                   <div className="overflow-x-auto [scrollbar-width:thin] touch-pan-x">
                     {isArrival ? (
-                      <table className="w-full min-w-[580px]">
+                      <table className="w-full min-w-[700px]">
                         <thead className="bg-[var(--hw-neutral-50)] border-b border-[var(--hw-neutral-200)]">
                           <tr>
-                            {["Row", "Commodity", "Variety", "Date / Month", "Farm Source", "Other Source", "Combined Total", "Unit", "Encoded By"].map((h) => (
+                            {["Row", "Commodity", "Variety", "Date / Month", "Farm Source", "Other Source", "Other Sources Location", "Combined Total", "Unit", "Encoded By"].map((h) => (
                               <th key={h} className={thCls}>{h}</th>
                             ))}
                           </tr>
@@ -692,6 +647,8 @@ function DFTCSubmissionDetail() {
                             .slice((analyticsPage - 1) * PAGE_SIZE, analyticsPage * PAGE_SIZE)
                             .map((r, idx) => {
                               const actualIdx = (analyticsPage - 1) * PAGE_SIZE + idx;
+                              const otherVol = r.other_source_volume_kg ?? r.otherSource;
+                              const otherLoc = Number(otherVol) > 0 && typeof r.origin_province === "string" ? r.origin_province.trim() : "";
                               return (
                                 <tr key={actualIdx}>
                                   <td className={tdCls}>{actualIdx + 1}</td>
@@ -700,6 +657,7 @@ function DFTCSubmissionDetail() {
                                   <td className={tdCls}>{formatDateOrMonth(r.dateMonth || r.arrival_date)}</td>
                                   <td className={tdCls}>{r.farm_source_volume_kg != null ? Number(r.farm_source_volume_kg).toLocaleString() : (r.farmSource != null ? Number(r.farmSource).toLocaleString() : "—")}</td>
                                   <td className={tdCls}>{r.other_source_volume_kg != null ? Number(r.other_source_volume_kg).toLocaleString() : (r.otherSource != null ? Number(r.otherSource).toLocaleString() : "—")}</td>
+                                  <td className="px-3 sm:px-4 py-2.5 text-[12px] sm:text-[13px] text-[var(--hw-neutral-700)] min-w-[140px] max-w-[220px] whitespace-normal break-words">{otherLoc}</td>
                                   <td className={tdBold}>{r.volume_kg != null ? Number(r.volume_kg).toLocaleString() : (r.combinedTotal != null ? Number(r.combinedTotal).toLocaleString() : "—")}</td>
                                   <td className={tdCls}>{r.unit || "kg"}</td>
                                   <td className={tdCls}>{r.encoded_by || ds.encodedBy || "—"}</td>
@@ -791,10 +749,10 @@ function DFTCSubmissionDetail() {
                 <>
                   <div className="overflow-x-auto [scrollbar-width:thin] touch-pan-x">
                     {isArrival ? (
-                      <table className="w-full min-w-[580px]">
+                      <table className="w-full min-w-[700px]">
                         <thead className="bg-[var(--hw-neutral-50)] border-b border-[var(--hw-neutral-200)]">
                           <tr>
-                            {["Row", "Commodity", "Variety", "Date / Month", "Farm Source", "Other Source", "Combined Total", "Unit", "Encoded By"].map((h) => (
+                            {["Row", "Commodity", "Variety", "Date / Month", "Farm Source", "Other Source", "Other Sources Location", "Combined Total", "Unit", "Encoded By"].map((h) => (
                               <th key={h} className={thCls}>{h}</th>
                             ))}
                           </tr>
@@ -804,6 +762,8 @@ function DFTCSubmissionDetail() {
                             .slice((otherPage - 1) * PAGE_SIZE, otherPage * PAGE_SIZE)
                             .map((r, idx) => {
                               const actualIdx = (otherPage - 1) * PAGE_SIZE + idx;
+                              const otherVol = r.other_source_volume_kg ?? r.otherSource;
+                              const otherLoc = Number(otherVol) > 0 && typeof r.origin_province === "string" ? r.origin_province.trim() : "";
                               return (
                                 <tr key={actualIdx}>
                                   <td className={tdCls}>{actualIdx + 1}</td>
@@ -812,6 +772,7 @@ function DFTCSubmissionDetail() {
                                   <td className={tdCls}>{formatDateOrMonth(r.dateMonth || r.arrival_date)}</td>
                                   <td className={tdCls}>{r.farm_source_volume_kg != null ? Number(r.farm_source_volume_kg).toLocaleString() : (r.farmSource != null ? Number(r.farmSource).toLocaleString() : "—")}</td>
                                   <td className={tdCls}>{r.other_source_volume_kg != null ? Number(r.other_source_volume_kg).toLocaleString() : (r.otherSource != null ? Number(r.otherSource).toLocaleString() : "—")}</td>
+                                  <td className="px-3 sm:px-4 py-2.5 text-[12px] sm:text-[13px] text-[var(--hw-neutral-700)] min-w-[140px] max-w-[220px] whitespace-normal break-words">{otherLoc}</td>
                                   <td className={tdBold}>{r.volume_kg != null ? Number(r.volume_kg).toLocaleString() : (r.combinedTotal != null ? Number(r.combinedTotal).toLocaleString() : "—")}</td>
                                   <td className={tdCls}>{r.unit || "kg"}</td>
                                   <td className={tdCls}>{r.encoded_by || ds.encodedBy || "—"}</td>

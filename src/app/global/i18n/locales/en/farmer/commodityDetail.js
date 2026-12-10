@@ -37,5 +37,16 @@ export const commodityDetail = {
   volatility_reason_drop: "Reason for sudden price drop: {reason}",
   volatility_reason_rise: "Reason for sudden price increase: {reason}",
   volatility_reason_change: "Reason for sudden price change: {reason}",
-  sudden_movement: "Sudden price movement observed"
+  sudden_movement: "Sudden price movement observed",
+  date_range: "Date range",
+  last_7_days: "Last 7 days",
+  last_14_days: "Last 14 days",
+  last_21_days: "Last 21 days",
+  last_28_days: "Last 28 days",
+  records_count: "records",
+  load_more_records: "Load more records",
+  records_offline_unavailable: "All-variety price records for this market aren't saved on this device yet.",
+  records_load_failed: "Couldn't load recent price records. Check your connection and try again.",
+  no_records_for_period: "No price records available for the last {days} days.",
+  try_longer_range: "Try selecting a longer date range."
 };

@@ -37,5 +37,16 @@ export const commodityDetail = {
   volatility_reason_drop: "Dahilan ng biglaang pagbaba: {reason}",
   volatility_reason_rise: "Dahilan ng biglaang pagtaas: {reason}",
   volatility_reason_change: "Dahilan ng biglaang pagbabago: {reason}",
-  sudden_movement: "Naitalang biglaang galaw ng presyo"
+  sudden_movement: "Naitalang biglaang galaw ng presyo",
+  date_range: "Saklaw ng petsa",
+  last_7_days: "Nakaraang 7 araw",
+  last_14_days: "Nakaraang 14 araw",
+  last_21_days: "Nakaraang 21 araw",
+  last_28_days: "Nakaraang 28 araw",
+  records_count: "mga talaan",
+  load_more_records: "Magpakita ng higit pang talaan",
+  records_offline_unavailable: "Hindi pa naka-save sa iyong device ang mga talaan ng presyo para sa lahat ng klase sa pamilihang ito.",
+  records_load_failed: "Hindi ma-load ang kamakailang mga talaan ng presyo. Suriin ang iyong koneksyon at subukan muli.",
+  no_records_for_period: "Walang available na talaan ng presyo para sa nakaraang {days} araw.",
+  try_longer_range: "Subukang pumili ng mas mahabang saklaw ng petsa."
 };

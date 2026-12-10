@@ -47,6 +47,7 @@ function DFTCReportShell({
 }) {
   const [personnelUpdated, setPersonnelUpdated] = useState(false);
   const updatedTimer = useRef(null);
+  const activeFormat = formats.includes(format) ? format : formats[0];
 
   useEffect(() => () => {
     if (updatedTimer.current) clearTimeout(updatedTimer.current);
@@ -96,14 +97,14 @@ function DFTCReportShell({
             <button
               key={f}
               onClick={() => onFormatChange(f)}
-              className={`flex-1 sm:flex-none px-3 sm:px-4 py-1.5 sm:py-2 rounded-xl border text-[12.5px] sm:text-[13px] font-medium whitespace-nowrap transition-colors ${format === f ? "border-[var(--hw-green-700)] bg-[var(--hw-green-50)] text-[var(--hw-green-800)] shadow-xs" : "border-[var(--hw-neutral-200)] text-[var(--hw-neutral-800)] hover:bg-[var(--hw-neutral-50)]"}`}
+              className={`flex-1 sm:flex-none px-3 sm:px-4 py-1.5 sm:py-2 rounded-xl border text-[12.5px] sm:text-[13px] font-medium whitespace-nowrap transition-colors ${activeFormat === f ? "border-[var(--hw-green-700)] bg-[var(--hw-green-50)] text-[var(--hw-green-800)] shadow-xs" : "border-[var(--hw-neutral-200)] text-[var(--hw-neutral-800)] hover:bg-[var(--hw-neutral-50)]"}`}
             >
               {f}
             </button>
           ))}
         </div>
 
-        {showOrientation && format === "PDF" && onOrientationChange && (
+        {showOrientation && activeFormat === "PDF" && onOrientationChange && (
           <div className="flex items-center gap-1 bg-[var(--hw-neutral-100)] p-0.5 rounded-xl text-[12px]">
             <button
               type="button"

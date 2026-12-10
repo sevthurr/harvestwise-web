@@ -462,6 +462,12 @@ export default function DFTCGenerateReport() {
           : total && total > 0 && other != null
           ? (other / total) * 100
           : null;
+      const otherSourceLocations = Array.isArray(r.other_source_locations) && r.other_source_locations.length > 0
+        ? r.other_source_locations.map((s) => String(s || "").trim()).filter(Boolean)
+        : (other != null && other > 0 && typeof r.origin_province === "string" && r.origin_province.trim()
+          ? [r.origin_province.trim()]
+          : []);
+      const otherSourceText = other != null && other > 0 ? otherSourceLocations.join(", ") : "";
       return {
         no: r.no || idx + 1,
         commodityId: r.commodity_id,
@@ -471,6 +477,8 @@ export default function DFTCGenerateReport() {
         farmPct,
         otherSources: other,
         otherPct,
+        otherSourceLocations,
+        otherSourceText,
         overallTotal: total,
         dailyFarm: r.daily_farm_values || {},
         dailyOther: r.daily_other_values || {},
@@ -1337,6 +1345,7 @@ export default function DFTCGenerateReport() {
                     <table
                       style={{
                         width: "100%",
+                        minWidth: "860px",
                         borderCollapse: "collapse",
                         fontFamily: "Tahoma, Verdana, sans-serif",
                         fontSize: "10px",
@@ -1381,7 +1390,7 @@ export default function DFTCGenerateReport() {
                             FARM SOURCE
                           </th>
                           <th
-                            colSpan={2}
+                            colSpan={3}
                             style={{
                               border: "1px solid #000",
                               padding: "4px",
@@ -1451,6 +1460,18 @@ export default function DFTCGenerateReport() {
                           >
                             Percentage (%)
                           </th>
+                          <th
+                            style={{
+                              border: "1px solid #000",
+                              padding: "3px 6px",
+                              backgroundColor: "#92D050",
+                              textAlign: "left",
+                              fontWeight: 700,
+                              minWidth: "150px",
+                            }}
+                          >
+                            Source
+                          </th>
                         </tr>
                       </thead>
                       <tbody>
@@ -1473,7 +1494,7 @@ export default function DFTCGenerateReport() {
                               }}
                             >
                               <span style={{ fontWeight: 700 }}>{r.commodityName}</span>
-                              {r.variety ? <span> ({r.variety})</span> : null}
+                              {r.variety && r.variety !== "Regular" ? <span> ({r.variety})</span> : null}
                             </td>
                             <td
                               style={{
@@ -1510,6 +1531,19 @@ export default function DFTCGenerateReport() {
                               }}
                             >
                               {r.otherPct != null ? `${r.otherPct.toFixed(2)}%` : ""}
+                            </td>
+                            <td
+                              style={{
+                                border: "1px solid #000",
+                                padding: "2px 6px",
+                                textAlign: "left",
+                                whiteSpace: "normal",
+                                wordBreak: "break-word",
+                                overflowWrap: "anywhere",
+                                maxWidth: "240px",
+                              }}
+                            >
+                              {r.otherSourceText || ""}
                             </td>
                             <td
                               style={{
@@ -1569,6 +1603,14 @@ export default function DFTCGenerateReport() {
                             }}
                           >
                             {arrivalTotals.otherPct.toFixed(2)}%
+                          </td>
+                          <td
+                            style={{
+                              border: "1px solid #000",
+                              padding: "4px 6px",
+                              textAlign: "left",
+                            }}
+                          >
                           </td>
                           <td
                             style={{
@@ -1656,6 +1698,19 @@ export default function DFTCGenerateReport() {
                                 >
                                   OVERALL TOTAL
                                 </th>
+                                {!isFarmTab && (
+                                  <th
+                                    style={{
+                                      border: "1px solid #000",
+                                      padding: "4px 6px",
+                                      minWidth: "150px",
+                                      textAlign: "left",
+                                      fontWeight: 700,
+                                    }}
+                                  >
+                                    Source
+                                  </th>
+                                )}
                               </tr>
                             </thead>
                             <tbody>
@@ -1697,7 +1752,7 @@ export default function DFTCGenerateReport() {
                                       }}
                                     >
                                       <span style={{ fontWeight: 700 }}>{r.commodityName}</span>
-                                      {r.variety ? <span> ({r.variety})</span> : null}
+                                      {r.variety && r.variety !== "Regular" ? <span> ({r.variety})</span> : null}
                                     </td>
                                     {dayVals.map((v, dIdx) => (
                                       <td
@@ -1721,6 +1776,21 @@ export default function DFTCGenerateReport() {
                                     >
                                       {displaySum != null ? displaySum.toFixed(2) : ""}
                                     </td>
+                                    {!isFarmTab && (
+                                      <td
+                                        style={{
+                                          border: "1px solid #000",
+                                          padding: "2px 6px",
+                                          textAlign: "left",
+                                          whiteSpace: "normal",
+                                          wordBreak: "break-word",
+                                          overflowWrap: "anywhere",
+                                          maxWidth: "240px",
+                                        }}
+                                      >
+                                        {r.otherSourceText || ""}
+                                      </td>
+                                    )}
                                   </tr>
                                 );
                               })}
@@ -1766,6 +1836,16 @@ export default function DFTCGenerateReport() {
                                 >
                                   {(isFarmTab ? arrivalTotals.farm : arrivalTotals.other).toFixed(2)}
                                 </td>
+                                {!isFarmTab && (
+                                  <td
+                                    style={{
+                                      border: "1px solid #000",
+                                      padding: "4px 6px",
+                                      textAlign: "left",
+                                    }}
+                                  >
+                                  </td>
+                                )}
                               </tr>
                             </tbody>
                           </table>

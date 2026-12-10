@@ -183,9 +183,9 @@ const TopBar = ({
   return (
     <>
     <header className="fixed top-0 left-0 right-0 z-50 bg-white border-b border-[var(--hw-neutral-200)]">
-      <div className="flex items-center h-16 px-3 gap-2">
+      <div className="flex items-center justify-between h-16 px-2.5 sm:px-3 gap-1.5 sm:gap-2">
         {/* Left: sidebar toggle + logo */}
-        <div className="flex items-center gap-2 flex-shrink-0">
+        <div className="flex items-center gap-2 min-w-0 flex-shrink">
           <button
             onClick={onMenuClick}
             className="hidden md:flex p-2 rounded-lg hover:bg-[var(--hw-neutral-100)] text-[var(--hw-neutral-700)] transition-colors"
@@ -193,26 +193,24 @@ const TopBar = ({
           >
             <Menu className="w-5 h-5" />
           </button>
-          {logo && <div className="flex items-center">{logo}</div>}
+          {logo && <div className="flex items-center min-w-0">{logo}</div>}
         </div>
 
-        <div className="flex-1" />
-
         {/* Right: sync & offline status · bell · avatar */}
-        <div className="flex items-center gap-1.5 flex-shrink-0">
+        <div className="flex items-center gap-1 sm:gap-1.5 flex-shrink-0">
           {/* Unified Sync & Offline Status */}
           <div className="relative" ref={syncRef}>
             <button
               type="button"
               onClick={() => setSyncOpen(true)}
-              className="flex items-center gap-1.5 min-h-11 max-w-[calc(100vw-7rem)] px-2.5 py-1.5 rounded-full bg-white hover:bg-[var(--hw-neutral-50)] border border-[var(--hw-neutral-200)] hover:border-[var(--hw-neutral-300)] text-[var(--hw-neutral-700)] hover:text-[var(--hw-neutral-900)] transition-all duration-200 text-xs font-medium cursor-pointer shadow-2xs active:scale-95 flex-shrink-0"
+              className="flex items-center gap-1 sm:gap-1.5 min-h-10 sm:min-h-11 max-w-[104px] sm:max-w-none px-2 sm:px-2.5 py-1 sm:py-1.5 rounded-full bg-white hover:bg-[var(--hw-neutral-50)] border border-[var(--hw-neutral-200)] hover:border-[var(--hw-neutral-300)] text-[var(--hw-neutral-700)] hover:text-[var(--hw-neutral-900)] transition-all duration-200 text-[11px] sm:text-xs font-medium cursor-pointer shadow-2xs active:scale-95 flex-shrink-0"
               aria-label={`${t("farmer.offline_data_title", {}, "Saved data")}: ${pillStatusCopy}`}
               aria-expanded={syncOpen}
               aria-haspopup="dialog"
             >
               <RefreshCw className={`w-3.5 h-3.5 text-[var(--hw-green-700)] flex-shrink-0 ${isSyncing ? "animate-spin" : ""}`} />
 
-              <span aria-hidden="true">
+              <span aria-hidden="true" className="truncate">
                 {pillStatusCopy}
               </span>
             </button>
@@ -222,7 +220,7 @@ const TopBar = ({
               <div
                 role="dialog"
                 aria-label={t("farmer.offline_data_title", {}, "Saved data")}
-                className="absolute right-0 top-full mt-2 w-72 sm:w-80 bg-white border border-[var(--hw-neutral-200)] rounded-2xl shadow-[var(--shadow-xl)] p-4 z-50 animate-in fade-in zoom-in-95"
+                className="fixed sm:absolute right-3 sm:right-0 left-3 sm:left-auto top-[68px] sm:top-full sm:mt-2 w-auto sm:w-80 bg-white border border-[var(--hw-neutral-200)] rounded-2xl shadow-[var(--shadow-xl)] p-4 z-50 animate-in fade-in zoom-in-95"
               >
                 <div className="flex items-start justify-between pb-3 border-b border-[var(--hw-neutral-100)]">
                   <div className="flex items-start gap-2.5 pr-2">
@@ -285,7 +283,7 @@ const TopBar = ({
 
           <button
             onClick={onNotificationClick}
-            className={`relative p-2 rounded-lg transition-all duration-200 cursor-pointer active:scale-95 ${
+            className={`relative min-w-10 min-h-10 p-2 rounded-lg flex items-center justify-center transition-all duration-200 cursor-pointer active:scale-95 ${
               isNotificationOpen
                 ? "bg-[var(--hw-green-50)] text-[var(--hw-green-700)] ring-1 ring-[var(--hw-green-600)]/25 hover:bg-[var(--hw-green-100)] shadow-xs"
                 : "text-[var(--hw-neutral-700)] hover:bg-[var(--hw-neutral-100)] hover:text-[var(--hw-neutral-900)]"
@@ -306,7 +304,7 @@ const TopBar = ({
             <button
               ref={accountButtonRef}
               onClick={() => setOpen((v) => !v)}
-              className="flex items-center gap-1 p-1.5 rounded-lg hover:bg-[var(--hw-neutral-100)] transition-colors"
+              className="flex items-center justify-center gap-1 min-w-10 min-h-10 p-1.5 rounded-lg hover:bg-[var(--hw-neutral-100)] transition-colors"
               aria-label="Account menu"
             >
               <UserAvatar
@@ -320,7 +318,7 @@ const TopBar = ({
             </button>
 
             {open && (
-              <div className="absolute right-0 top-full mt-1 w-52 bg-white border border-[var(--hw-neutral-200)] rounded-2xl shadow-[var(--shadow-lg)] overflow-hidden z-50">
+              <div className="absolute right-0 top-full mt-1 w-56 max-w-[calc(100vw-1.5rem)] bg-white border border-[var(--hw-neutral-200)] rounded-2xl shadow-[var(--shadow-lg)] overflow-hidden z-50">
                 {/* Profile identity block */}
                 <button
                   onClick={() => go("profile")}

@@ -87,7 +87,8 @@ describe('DFTCArrivalInput Unified Entry & Excel-Aligned Review', () => {
     renderDFTCArrivalInput();
 
     expect(screen.getByText('Add Arrival Volume')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /DFTC Arrival/i })).toBeInTheDocument();
+    expect(screen.getByText('Record commodity arrival volumes dropped at Davao Food Terminal Complex (DFTC)')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^DFTC Arrival$/i })).toBeNull();
     expect(screen.queryByRole('button', { name: /Bankerohan Arrival/i })).toBeNull();
 
     // Retail and Wholesale must NOT be present
@@ -435,6 +436,49 @@ describe('DFTCArrivalInput Unified Entry & Excel-Aligned Review', () => {
     expect(screen.getAllByText(/800/).length).toBeGreaterThan(0);
   });
 
+  it('keeps the draft and explains when a saved arrival edit needs approval', async () => {
+    const base = mockFetch();
+    global.fetch = vi.fn(async (url, opts) => {
+      if (url.includes('/dftc/submissions/manual') && opts?.method === 'POST') {
+        return {
+          ok: true,
+          status: 201,
+          json: async () => ({
+            submission: { id: 'SUB-1' },
+            accepted_count: 0,
+            approval_request: { id: 'APR-1', status: 'pending' }
+          })
+        };
+      }
+      return base(url, opts);
+    });
+
+    renderDFTCArrivalInput();
+    fireEvent.click(screen.getByText(/Lowland Vegetables/i).closest('button'));
+    fireEvent.change(screen.getAllByPlaceholderText('0')[0], { target: { value: '800' } });
+    fireEvent.click(screen.getByRole('button', { name: /Review Entered Data/i }));
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /Save DFTC Arrival Volume/i })).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /Save DFTC Arrival Volume/i }));
+    await waitFor(() => {
+      expect(screen.getByText('Confirm Finalize & Save Arrival Volume')).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByRole('checkbox'));
+    fireEvent.click(screen.getByRole('button', { name: /Finalize & Save/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/sent for approval/i)).toBeInTheDocument();
+      expect(screen.getByText(/draft remains available/i)).toBeInTheDocument();
+    });
+    expect(mockNavigate).not.toHaveBeenCalledWith('/dftc/input', expect.anything());
+    expect(global.fetch.mock.calls.filter(([url, opts]) =>
+      url.includes('/dftc/submissions/manual') && opts?.method === 'POST'
+    )).toHaveLength(1);
+  });
+
   it('fetches the shared draft on entering review mode and then polls every 3 s', async () => {
     vi.useFakeTimers();
     try {
@@ -643,9 +687,9 @@ describe('DFTCArrivalInput rows gained from the DB catalogue', () => {
     });
 
     // The variety has a row of its own: Galaxy and Milky Wave, each with a
-    // farm and an other-source input, in the desktop and the mobile layout.
+    // Three variants (Regular + Galaxy + Native) × 4 inputs each (farm + other, desktop + mobile) = 12.
     const block = commodityBlock('Ampalaya');
-    expect(within(block).getAllByPlaceholderText('0')).toHaveLength(8);
+    expect(within(block).getAllByPlaceholderText('0')).toHaveLength(12);
   });
 
   it('skips a catalogue item no category of ours can hold', async () => {
@@ -699,9 +743,9 @@ describe('DFTCArrivalInput rows gained from the DB catalogue', () => {
     // Galaxy is the mirror's row and Milky Wave is this user's: the
     // catalogue's twin of either must not add a second row. Two variants,
     // each with a farm and an other-source input, in the desktop and the
-    // mobile layout.
+    // Three variants (Regular + Galaxy + Native) × 4 inputs each = 12 (no duplicate Galaxy).
     const block = commodityBlock('Ampalaya');
-    expect(within(block).getAllByPlaceholderText('0')).toHaveLength(8);
+    expect(within(block).getAllByPlaceholderText('0')).toHaveLength(12);
   });
 
   it('does not offer a variety twice when the DB and the mirror spell it differently', async () => {

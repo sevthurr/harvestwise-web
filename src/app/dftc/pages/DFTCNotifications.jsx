@@ -47,9 +47,9 @@ function DFTCNotifications() {
   const { data: notificationsData, isLoading, error, refetch } = useQuery({
     queryKey: STAFF_NOTIFICATION_KEY,
     queryFn: () => listNotifications(1, 50),
-    staleTime: NOTIFICATION_STALE_TIME,
-    refetchOnMount: false,
-    refetchOnWindowFocus: false,
+    staleTime: 0,
+    refetchOnMount: "always",
+    refetchOnWindowFocus: true,
     refetchOnReconnect: true,
   });
 

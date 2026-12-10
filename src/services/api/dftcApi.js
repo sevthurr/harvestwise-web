@@ -35,4 +35,47 @@ export async function rejectEditApprovalRequest(id, comment) {
   return parseResponse(await apiPost(`/dftc/edit-approval-requests/${id}/reject`, { comment }));
 }
 
-export const dftcApi = { getAuditLogs, recordActivity, getEditApprovalRequests, approveEditApprovalRequest, rejectEditApprovalRequest };
+export async function getMarketTrendReport(params = {}) {
+  const clean = {};
+  for (const [k, v] of Object.entries(params)) {
+    if (v !== undefined && v !== null && v !== "") {
+      clean[k] = String(v);
+    }
+  }
+  const qs = new URLSearchParams(clean).toString();
+  return parseResponse(await apiGet(`/dftc/reports/market-trends${qs ? `?${qs}` : ""}`));
+}
+
+export async function getActiveDrafts() {
+  return parseResponse(await apiGet("/dftc/drafts/active"));
+}
+
+export async function submitPriceDraftForReview(payload) {
+  return parseResponse(await apiPost("/dftc/price-draft/submit-for-review", payload));
+}
+
+export async function returnPriceDraftForCorrection(payload) {
+  return parseResponse(await apiPost("/dftc/price-draft/return-for-correction", payload));
+}
+
+export async function submitArrivalDraftForReview(payload) {
+  return parseResponse(await apiPost("/dftc/arrival-draft/submit-for-review", payload));
+}
+
+export async function returnArrivalDraftForCorrection(payload) {
+  return parseResponse(await apiPost("/dftc/arrival-draft/return-for-correction", payload));
+}
+
+export const dftcApi = {
+  getAuditLogs,
+  recordActivity,
+  getEditApprovalRequests,
+  approveEditApprovalRequest,
+  rejectEditApprovalRequest,
+  getMarketTrendReport,
+  getActiveDrafts,
+  submitPriceDraftForReview,
+  returnPriceDraftForCorrection,
+  submitArrivalDraftForReview,
+  returnArrivalDraftForCorrection,
+};
