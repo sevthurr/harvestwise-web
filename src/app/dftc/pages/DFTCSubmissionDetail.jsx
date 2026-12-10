@@ -309,27 +309,17 @@ function DFTCSubmissionDetail() {
     const formattedStatus = apiSubmission.status
       ? apiSubmission.status.charAt(0).toUpperCase() + apiSubmission.status.slice(1).toLowerCase()
       : "Saved";
-    let storedPersonnel = null;
-    try {
-      if (apiSubmission.reporting_date) {
-        storedPersonnel = JSON.parse(localStorage.getItem(`dftc_report_personnel_${apiSubmission.reporting_date}`));
-      }
-    } catch {}
-
     const submitterFullName = apiSubmission.saved_by
-      || (isManual && storedPersonnel?.reviewedBy)
       || apiSubmission.submitted_by_name
       || apiSubmission.submitter_name
       || (apiSubmission.user ? `${apiSubmission.user.first_name || ""} ${apiSubmission.user.last_name || ""}`.trim() : null)
       || "DFTC Personnel";
 
     const encoderFullName = apiSubmission.encoded_by
-      || (isManual && storedPersonnel?.encodedBy)
       || apiSubmission.encoded_by_name
-      || submitterFullName;
+      || null;
 
     const reviewerFullName = apiSubmission.reviewed_by
-      || (isManual && storedPersonnel?.reviewedBy)
       || null;
 
     const approverFullName = apiSubmission.approved_by || null;

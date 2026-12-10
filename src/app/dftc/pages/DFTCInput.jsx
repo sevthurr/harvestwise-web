@@ -31,6 +31,7 @@ import {
 } from "./dftcSavedDatasets";
 import { DFTC_SUBMISSIONS_KEY, fetchDftcSubmissions } from "../../global/hooks/dftcWorkspaceQueries";
 import { useAuth } from "../../global/contexts/AuthContext";
+import { useNotificationEvent } from "../../global/contexts/NotificationStreamContext";
 import { isPrivilegedDftcPosition } from "../utils/positionAccess";
 
 function formatWorkflowStatusLabel(status) {
@@ -231,6 +232,11 @@ export default function DFTCInput() {
     // tab, where several mounted queries can otherwise create a request burst.
     refetchInterval: 10000,
     refetchIntervalInBackground: false,
+  });
+
+  useNotificationEvent("DFTC_DRAFTS_UPDATED", () => {
+    queryClient.invalidateQueries({ queryKey: ["dftc", "shared-drafts"] });
+    queryClient.invalidateQueries({ queryKey: ["dftc", "active-drafts"] });
   });
 
   // Fetch compiled daily report preview for today to ensure records count matches the details view

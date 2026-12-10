@@ -1477,6 +1477,67 @@ export default function DFTCArrivalInput() {
     return () => { cancelled = true; };
   }, [selectedDate]);
 
+  // Match Price Input's amend behavior: load records already saved for the
+  // selected day so the arrival form can be edited instead of starting blank.
+  // Shared drafts remain authoritative and are loaded by the effect above.
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const params = new URLSearchParams({
+          date: selectedDate,
+          period: "daily",
+          source_id: "dftc_volume",
+          start_date: selectedDate,
+          end_date: selectedDate,
+        });
+        const data = await parseResponse(
+          await apiGet(`/dftc/reports/arrival-preview?${params.toString()}`, { timeoutMs: 30000 })
+        );
+        if (cancelled || !Array.isArray(data?.rows)) return;
+
+        const byVariant = new Map();
+        for (const cat of PRICE_CATEGORIES) {
+          for (const com of getAllCommodities(cat)) {
+            for (const v of getVariants(com)) {
+              const commodityId = resolveCommodityId(com, v);
+              if (commodityId) byVariant.set(commodityId, v.id);
+            }
+          }
+        }
+
+        const savedFields = {};
+        for (const row of data.rows) {
+          const variantId = byVariant.get(row.commodity_id);
+          const farm = row.farm_source_volume_kg;
+          const other = row.other_source_volume_kg;
+          if (!variantId || (farm == null && other == null)) continue;
+          savedFields[variantId] = {
+            ...emptyArrivalField(row.unit || "kg"),
+            farmSource: farm == null ? "" : String(farm),
+            otherSource: other == null ? "" : String(other),
+            otherSourceLocation: row.origin_province || "",
+            commodityId: row.commodity_id,
+          };
+        }
+
+        setTabFields((prev) => {
+          const current = prev["dftc-arrival"] || {};
+          const next = { ...current };
+          for (const [variantId, field] of Object.entries(savedFields)) {
+            // Do not overwrite typing already in progress or a shared draft
+            // that arrived before this report request completed.
+            if (!hasValue(current[variantId])) next[variantId] = field;
+          }
+          return { ...prev, "dftc-arrival": next };
+        });
+      } catch {
+        // Existing-record prefill is an enhancement; blank entry still works.
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [selectedDate, catalogData, catalogRowsVersion, customCommodities, customVariants]);
+
   // Reviewers need the latest draft on entry, not after one full poll delay.
   // The ref records the previous mode so mounting in entry mode stays quiet.
   const wasReviewMode = useRef(reviewMode);

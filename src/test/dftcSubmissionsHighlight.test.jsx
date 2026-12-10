@@ -89,9 +89,37 @@ describe('DFTCSubmissions sorting and highlight', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    localStorage.clear();
     Element.prototype.scrollIntoView = vi.fn();
     apiModule.apiGet.mockResolvedValue({ items: mockSubmissions, total: mockSubmissions.length });
     apiModule.parseResponse.mockImplementation((r) => r);
+  });
+
+  it('uses server attribution instead of stale browser personnel or a placeholder encoder', async () => {
+    localStorage.setItem(`dftc_report_personnel_${todayIso}`, JSON.stringify({
+      encodedBy: 'STALE LOCAL USER',
+      reviewedBy: 'STALE REVIEWER'
+    }));
+    apiModule.apiGet.mockResolvedValue({
+      items: [{
+        id: 'SUB-ATTRIBUTED',
+        data_type: 'price',
+        reporting_date: todayIso,
+        saved_at: `${todayIso}T10:00:00Z`,
+        created_at: `${todayIso}T10:00:00Z`,
+        submission_method: 'Manual Input',
+        saved_by: 'SAVED BY WORKER',
+        encoded_by: 'ENCODED BY WORKER',
+        record_count: 1
+      }],
+      total: 1
+    });
+
+    renderComponent();
+
+    expect((await screen.findAllByText('SAVED BY WORKER')).length).toBeGreaterThan(0);
+    expect(screen.getByText('Encoded by ENCODED BY WORKER')).toBeInTheDocument();
+    expect(screen.queryByText(/STALE LOCAL USER|MARIA S\. SANTOS/)).toBeNull();
   });
 
   function renderComponent(url = '/dftc/submissions') {
