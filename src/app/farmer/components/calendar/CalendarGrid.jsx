@@ -119,6 +119,29 @@ function MarkerIcon({ icon, selected }) {
     );
   }
 
+  if (icon.kind === "advisories") {
+    const colors = [
+      ["Recommended", "bg-green-600"],
+      ["Proceed with Caution", "bg-amber-500"],
+      ["Avoid for Now", "bg-red-600"],
+    ];
+    const summary = colors
+      .filter(([status]) => icon.counts[status] > 0)
+      .map(([status]) => `${status}: ${icon.counts[status]}`)
+      .join(", ");
+    return (
+      <span className={slot} role="img" aria-label={`planting advisories, ${summary}`}>
+        <span className="flex items-center gap-[2px]">
+          {colors.map(([status, color]) =>
+            icon.counts[status] > 0 ? (
+              <span key={status} className={`w-1.5 h-1.5 rounded-full ${color}`} />
+            ) : null,
+          )}
+        </span>
+      </span>
+    );
+  }
+
   // Payday: a dot, but still on the shared slot so the row stays aligned.
   return (
     <span className={slot} aria-hidden="true">
@@ -150,6 +173,13 @@ function DayCell({ day, marker, isToday, isSelected, onSelect, t }) {
       if (i.kind === "crop") return formatCropLabel(i.name, i.variant);
       if (i.kind === "weather") return i.type;
       if (i.kind === "event") return i.label;
+      if (i.kind === "advisories") {
+        const summary = Object.entries(i.counts)
+          .filter(([, count]) => count > 0)
+          .map(([status, count]) => `${status} ${count}`)
+          .join(", ");
+        return `planting advisories: ${summary}`;
+      }
       return "payday";
     })
     .join(", ");

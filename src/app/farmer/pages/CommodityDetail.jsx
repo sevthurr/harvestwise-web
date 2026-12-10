@@ -5,9 +5,14 @@ import { TrendingUp, TrendingDown, Minus, RefreshCw, ChevronRight, BarChart2, X,
 import { useLanguage } from "../../global/contexts/LanguageContext";
 import { CommodityIllustration } from "../../global/components/shared/CommodityIllustrations";
 import { Breadcrumb } from "../components/shared/Breadcrumb";
-import { toCamelCase, formatPrice } from "../../global/utils/apiTransforms";
+import { toCamelCase, formatPrice, manilaTodayIso } from "../../global/utils/apiTransforms";
 import { apiGet, parseResponse } from "../../global/api";
 import { Skeleton } from "../components/shared/FarmerSkeletons";
+import {
+  fetchSupportedPricesList,
+  allVarietyRecordsKey,
+  SUPPORTED_PRICES_KEY,
+} from "../../global/hooks/useFarmerPrefetch";
 
 
 const PRICE_TYPE_KEY = {
@@ -20,9 +25,24 @@ const PRICE_TYPE_KEY = {
 const MARKET_LABEL = {
   "bangkerohan": "Bangkerohan Retail",
   "bangkerohan-wholesale": "Bangkerohan Wholesale",
-  "dftc-retail": "DFTC Retail",
-  "dftc-wholesale": "DFTC Wholesale"
+  "dftc-retail": "Davao Food Terminal Complex (DFTC) Retail",
+  "dftc-wholesale": "Davao Food Terminal Complex (DFTC) Wholesale"
 };
+
+const RECORDS_DATE_RANGE_OPTIONS = [
+  { days: 7, key: "farmer.commodityDetail.last_7_days", fallback: "Last 7 days" },
+  { days: 14, key: "farmer.commodityDetail.last_14_days", fallback: "Last 14 days" },
+  { days: 21, key: "farmer.commodityDetail.last_21_days", fallback: "Last 21 days" },
+  { days: 28, key: "farmer.commodityDetail.last_28_days", fallback: "Last 28 days" },
+];
+
+function subtractDaysIso(isoDateStr, daysToSubtract) {
+  const [y, m, d] = String(isoDateStr).slice(0, 10).split("-").map(Number);
+  if (!y || !m || !d) return "";
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  dt.setUTCDate(dt.getUTCDate() - daysToSubtract);
+  return dt.toISOString().slice(0, 10);
+}
 
 const DIR_CFG = {
   Rising: { color: "text-emerald-600", Icon: TrendingUp },
@@ -63,7 +83,7 @@ const VOLATILITY_REASON_I18N = {
 };
 
 const segCls = (active) =>
-  `flex-1 py-2 text-[12px] font-medium transition-colors text-center leading-tight px-1 ${
+  `flex-1 min-w-0 py-2 text-[11px] sm:text-[12px] font-medium transition-colors text-center leading-tight px-1 break-words ${
     active ? "bg-[var(--hw-green-700)] text-white" : "text-[var(--hw-neutral-900)] hover:bg-[var(--hw-neutral-50)]"
   }`;
 
@@ -82,27 +102,14 @@ function CommodityDetailPage() {
   const queryClient = useQueryClient();
   const [market, setMarket] = useState("bangkerohan");
   const [period, setPeriod] = useState(7);
+  const [recordsDays, setRecordsDays] = useState(7);
   const [showRecordsModal, setShowRecordsModal] = useState(false);
-  const [modalRecords, setModalRecords] = useState([]);
-  const [loadingMore, setLoadingMore] = useState(false);
+  const [modalPageLimit, setModalPageLimit] = useState(50);
 
-  // The only piece of detail state that cannot be derived from the query:
-  // "View more" replaces the records with a longer list fetched on demand.
-  const [priceRecords, setPriceRecords] = useState([]);
-
-  // No prefetch here on purpose: the login bundle (/farmer/daily-snapshot) already
-  // seeds ["prices","detail", id, priceTypeKey, 7] for the top commodities, which
-  // covers the default market + default period. The useQuery below is the fallback
-  // and still fetches on a cache miss — a non-top-10 commodity from a deep link, or
-  // a 14/21/28 period chip, works exactly as before, it just is not pre-warmed.
-  // Reuse prefetched prices list for navigation chips and variety dropdowns
+  // Reuse prefetched supported-list for navigation chips and all-variety rows
   const { data: pricesListData } = useQuery({
-    queryKey: ["prices", "list"],
-    queryFn: async () => {
-      const response = await apiGet('/prices?is_top10=true&page_size=50');
-      if (!response.ok) return { items: [] };
-      return parseResponse(response);
-    },
+    queryKey: SUPPORTED_PRICES_KEY,
+    queryFn: fetchSupportedPricesList,
     staleTime: 1000 * 60 * 30,
   });
 
@@ -172,12 +179,16 @@ function CommodityDetailPage() {
     placeholderData: (previousData) => previousData,
   });
 
-  // The records modal belongs to the market + commodity it was opened for, so
-  // switching either one drops the cached list instead of showing the old one.
+  // The records modal belongs to the market + commodity + date range, so
+  // switching any of them closes the modal and resets pagination.
   useEffect(() => {
     setShowRecordsModal(false);
-    setModalRecords([]);
+    setModalPageLimit(50);
   }, [market, commodityId]);
+
+  useEffect(() => {
+    setModalPageLimit(50);
+  }, [recordsDays]);
 
   useEffect(() => {
     if (!showRecordsModal) return;
@@ -208,7 +219,11 @@ function CommodityDetailPage() {
   const offlinePriceKey = priceTypeKey.replace(/_([a-z])/g, (_, letter) => letter.toUpperCase());
   const resolvedDetailData = useMemo(() => {
     if (detailData || !isOffline) return detailData;
-    const offlineListItem = (pricesListData?.items || [])
+    const fallbackList =
+      pricesListData?.items?.length
+        ? pricesListData.items
+        : (queryClient.getQueryData(["prices", "list"])?.items || []);
+    const offlineListItem = fallbackList
       .map(toCamelCase)
       .find((item) => String(item.commodityId) === String(commodityId));
     return offlineListItem
@@ -219,7 +234,7 @@ function CommodityDetailPage() {
           recentRecords: [],
         }
       : null;
-  }, [detailData, isOffline, pricesListData, commodityId, priceTypeKey, offlinePriceKey]);
+  }, [detailData, isOffline, pricesListData, queryClient, commodityId, priceTypeKey, offlinePriceKey]);
 
   // Derived straight from the query's data. Copying it into useState through a
   // useEffect left commodity/priceDetail null on the first render, so the
@@ -237,57 +252,60 @@ function CommodityDetailPage() {
     };
   }, [resolvedDetailData]);
 
-  useEffect(() => {
-    if (resolvedDetailData) setPriceRecords(resolvedDetailData.recentRecords || []);
-  }, [resolvedDetailData]);
+  const priceRecords = resolvedDetailData?.recentRecords || [];
 
-  // Fetch extended records when "View more records" is clicked
-  const fetchExtendedRecords = async () => {
-    if (!commodityId) return [];
-    setLoadingMore(true);
-    try {
-      // 1. Try dedicated records endpoint
+  const familyCacheKey = useMemo(() => {
+    const raw = (commodity?.baseName || commodity?.name || "").trim().toLowerCase();
+    if (!raw) return String(commodityId || "");
+    return raw.split(" - ")[0].split(" (")[0].trim() || String(commodityId || "");
+  }, [commodity, commodityId]);
+
+  const {
+    data: allVarietyRecordsData,
+    isLoading: recordsLoading,
+    isError: recordsError,
+    fetchStatus: recordsFetchStatus,
+  } = useQuery({
+    queryKey: allVarietyRecordsKey(familyCacheKey, priceTypeKey, 28),
+    queryFn: async () => {
       const response = await apiGet(
-        `/prices/${commodityId}/records?price_type=${priceTypeKey}&limit=30`
+        `/prices/${commodityId}/records?price_type=${priceTypeKey}&days=28&include_all_varieties=true`
       );
-      
-      if (response.ok) {
-        const data = await parseResponse(response);
-        const list = Array.isArray(data) ? data : (data?.recentRecords || data?.recent_records || []);
-        if (list.length > 0) {
-          const transformed = list.map(r => toCamelCase(r));
-          setModalRecords(transformed);
-          return transformed;
-        }
+      if (!response.ok) {
+        const httpError = new Error(`HTTP error! status: ${response.status}`);
+        httpError.status = response.status;
+        throw httpError;
       }
+      const data = await parseResponse(response);
+      const list = Array.isArray(data) ? data : (data?.recentRecords || data?.recent_records || []);
+      return {
+        records: list.map(toCamelCase),
+        fetchedAt: Date.now(),
+        anchorDate: manilaTodayIso(),
+      };
+    },
+    enabled: Boolean(commodityId),
+    staleTime: 1000 * 60 * 30,
+  });
 
-      // 2. Fallback to main price detail with records_limit=30
-      const fallbackResp = await apiGet(
-        `/prices/${commodityId}?price_type=${priceTypeKey}&horizon=${period}&records_limit=30`
-      );
-      if (fallbackResp.ok) {
-        const data = await parseResponse(fallbackResp);
-        const camel = toCamelCase(data);
-        if (camel.recentRecords?.length) {
-          setModalRecords(camel.recentRecords);
-          return camel.recentRecords;
-        }
-      }
-    } catch (error) {
-      console.error('Failed to fetch extended records:', error);
-    } finally {
-      setLoadingMore(false);
-    }
-    return [];
-  };
+  const todayIso = manilaTodayIso();
+  const allVarietyRecords = useMemo(() => {
+    const raw = allVarietyRecordsData?.records;
+    if (!Array.isArray(raw)) return [];
+    const cutoffIso = subtractDaysIso(todayIso, recordsDays - 1);
+    return raw.filter((row) => {
+      const d = String(row?.priceDate || "").slice(0, 10);
+      if (!d) return false;
+      return d >= cutoffIso && d <= todayIso;
+    });
+  }, [allVarietyRecordsData, recordsDays, todayIso]);
 
-  const handleOpenRecordsModal = async () => {
-    if (modalRecords.length === 0) {
-      const records = await fetchExtendedRecords();
-      if (records.length === 0 && priceRecords.length > 0) {
-        setModalRecords(priceRecords);
-      }
-    }
+  const recordsUnavailableOffline =
+    !allVarietyRecordsData &&
+    (isOffline || recordsFetchStatus === "paused" || recordsError);
+
+  const handleOpenRecordsModal = () => {
+    setModalPageLimit(50);
     setShowRecordsModal(true);
   };
 
@@ -627,7 +645,11 @@ function CommodityDetailPage() {
     navigate(`/farmer/prices/${commodity.id}/price-trend`, { state });
   };
 
-  const displayRecords = priceRecords.slice(0, 5);
+  const displayRecords = allVarietyRecords.slice(0, 5);
+  const modalVisibleRecords = allVarietyRecords.slice(0, modalPageLimit);
+  const hasMoreModalRecords = allVarietyRecords.length > modalPageLimit;
+  const activeRangeLabel =
+    RECORDS_DATE_RANGE_OPTIONS.find((opt) => opt.days === recordsDays) || RECORDS_DATE_RANGE_OPTIONS[0];
 
   return (
     <div className="px-4 md:px-8 lg:px-10 py-5 pb-24 md:pb-8 max-w-[1440px] mx-auto space-y-4">
@@ -697,7 +719,7 @@ function CommodityDetailPage() {
           <p className="text-[12px] font-semibold text-[var(--hw-neutral-900)] uppercase tracking-wide">
             {t("farmer.commodityDetail.price_outlook", {}, "PRICE OUTLOOK")}
           </p>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             {[7, 14, 21, 28].map((p) => (
               <button key={p} onClick={() => setPeriod(p)} className={periodChipCls(period === p)}>
                 {t("farmer.forecast.days_count", { days: p }, `${p} days`)}
@@ -802,76 +824,124 @@ function CommodityDetailPage() {
 
         {/* Recent price records */}
         <div className="bg-white rounded-2xl border border-[var(--hw-neutral-200)] shadow-[var(--shadow-xs)] overflow-hidden">
-          <div className="px-4 py-3 border-b border-[var(--hw-neutral-100)]">
-            <p className="text-[13px] font-semibold text-[var(--hw-neutral-900)]">{t("farmer.commodityDetail.recent_records", {}, "Recent price records")}</p>
-            <p className="text-[12px] text-[var(--hw-neutral-900)] mt-0.5">
-              {MARKET_LABEL[market] || '–'} · {priceRecords[0]?.location || 'Davao City'}
-            </p>
+          <div className="px-4 py-3 border-b border-[var(--hw-neutral-100)] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+            <div className="min-w-0">
+              <p className="text-[13px] font-semibold text-[var(--hw-neutral-900)]">{t("farmer.commodityDetail.recent_records", {}, "Recent price records")}</p>
+              <p className="text-[12px] text-[var(--hw-neutral-900)] mt-0.5 break-words">
+                {MARKET_LABEL[market] || '–'} · {allVarietyRecords[0]?.location || priceRecords[0]?.location || 'Davao City'}
+              </p>
+            </div>
+            <div className="self-end sm:self-auto flex-shrink-0">
+              <label htmlFor="records-date-range" className="sr-only">
+                {t("farmer.commodityDetail.date_range", {}, "Date range")}
+              </label>
+              <select
+                id="records-date-range"
+                aria-label={t("farmer.commodityDetail.date_range", {}, "Date range")}
+                value={recordsDays}
+                onChange={(e) => setRecordsDays(Number(e.target.value))}
+                className="text-[12px] font-medium text-[var(--hw-neutral-900)] bg-[var(--hw-neutral-50)] border border-[var(--hw-neutral-200)] rounded-lg px-2.5 py-1.5 outline-none focus:border-[var(--hw-green-600)] cursor-pointer"
+              >
+                {RECORDS_DATE_RANGE_OPTIONS.map((opt) => (
+                  <option key={opt.days} value={opt.days}>
+                    {t(opt.key, {}, opt.fallback)}
+                  </option>
+                ))}
+              </select>
+            </div>
           </div>
           
+          <div className="overflow-x-auto">
           <table className="w-full text-[13px]">
             <thead>
               <tr className="border-b border-[var(--hw-neutral-100)] bg-[var(--hw-neutral-50)]">
-                <th className="text-left px-4 py-2 font-semibold text-[var(--hw-neutral-900)]">{t("common.date", {}, "Date")}</th>
-                <th className="text-left px-4 py-2 font-semibold text-[var(--hw-neutral-900)]">{t("farmer.commodityDetail.variety", {}, "Variety")}</th>
-                <th className="text-right px-4 py-2 font-semibold text-[var(--hw-neutral-900)]">{t("farmer.commodityDetail.price", {}, "Price")}</th>
-                <th className="text-right px-4 py-2 font-semibold text-[var(--hw-neutral-900)]">{t("farmer.commodityDetail.change", {}, "Change")}</th>
+                <th className="text-left px-3 sm:px-4 py-2 font-semibold text-[var(--hw-neutral-900)]">{t("common.date", {}, "Date")}</th>
+                <th className="text-left px-3 sm:px-4 py-2 font-semibold text-[var(--hw-neutral-900)]">{t("farmer.commodityDetail.variety", {}, "Variety")}</th>
+                <th className="text-right px-3 sm:px-4 py-2 font-semibold text-[var(--hw-neutral-900)]">{t("farmer.commodityDetail.price", {}, "Price")}</th>
+                <th className="text-right px-3 sm:px-4 py-2 font-semibold text-[var(--hw-neutral-900)]">{t("farmer.commodityDetail.change", {}, "Change")}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[var(--hw-neutral-100)]">
-              {displayRecords.length === 0 ? (
+              {recordsLoading && !allVarietyRecordsData ? (
                 <tr>
                   <td colSpan="4" className="text-center py-6 text-[13px] text-[var(--hw-neutral-500)]">
-                    {t("farmer.commodityDetail.no_records", {}, "No recent price records available.")}
+                    <span className="inline-flex items-center gap-2">
+                      <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                      {t("common.loading", {}, "Loading...")}
+                    </span>
+                  </td>
+                </tr>
+              ) : recordsUnavailableOffline ? (
+                <tr>
+                  <td colSpan="4" className="text-center py-6 px-4 text-[13px] text-[var(--hw-neutral-500)]">
+                    {isOffline
+                      ? t(
+                          "farmer.commodityDetail.records_offline_unavailable",
+                          {},
+                          "All-variety price records for this market aren't saved on this device yet."
+                        )
+                      : t(
+                          "farmer.commodityDetail.records_load_failed",
+                          {},
+                          "Couldn't load recent price records. Check your connection and try again."
+                        )}
+                  </td>
+                </tr>
+              ) : displayRecords.length === 0 ? (
+                <tr>
+                  <td colSpan="4" className="text-center py-6 px-4 text-[13px] text-[var(--hw-neutral-500)]">
+                    <p>{t("farmer.commodityDetail.no_records_for_period", { days: recordsDays }, `No price records available for the last ${recordsDays} days.`)}</p>
+                    {recordsDays < 28 && (
+                      <p className="mt-1 text-[12px] text-[var(--hw-neutral-500)]">
+                        {t("farmer.commodityDetail.try_longer_range", {}, "Try selecting a longer date range.")}
+                      </p>
+                    )}
                   </td>
                 </tr>
               ) : (
-                displayRecords.map((row, i) => (
-                  <tr key={row.recordId || i} className={row.isToday ? "bg-[var(--hw-neutral-50)]" : ""}>
-                    <td className="px-4 py-2.5 text-[var(--hw-neutral-900)] whitespace-nowrap">
-                      {row.priceDate ? new Date(typeof row.priceDate === 'string' && row.priceDate.length === 10 ? row.priceDate + "T00:00:00" : row.priceDate).toLocaleDateString('en-US', { 
-                        month: 'short', 
-                        day: 'numeric' 
-                      }) : '–'}
-                      {row.isToday && <span className="ml-1.5 text-[10px] font-semibold text-[var(--hw-green-700)]">{t("farmer.commodityDetail.today", {}, "Today")}</span>}
-                    </td>
-                    <td className="px-4 py-2.5 text-[var(--hw-neutral-900)] whitespace-nowrap italic text-[12px]">
-                      {row.variety || commodity.variety || '–'}
-                    </td>
-                    <td className="px-4 py-2.5 text-right font-semibold text-[var(--hw-neutral-900)] whitespace-nowrap">
-                      {row.prevailPrice != null ? `₱${Number(row.prevailPrice).toFixed(2)}` : '–'}
-                    </td>
-                    <td className="px-4 py-2.5 text-right whitespace-nowrap">
-                      {row.change == null || row.change === 0 ? (
-                        <span className="text-[var(--hw-neutral-900)]">—</span>
-                      ) : (
-                        <span className={row.change > 0 ? "text-emerald-600 font-medium" : "text-red-500 font-medium"}>
-                          {row.change > 0 ? "+" : ""}₱{Number(row.change).toFixed(2)}
-                        </span>
-                      )}
-                    </td>
-                  </tr>
-                ))
+                displayRecords.map((row, i) => {
+                  const rowDateIso = String(row.priceDate || "").slice(0, 10);
+                  const isTodayRow = row.isToday || rowDateIso === todayIso;
+                  return (
+                    <tr key={row.recordId || i} className={isTodayRow ? "bg-[var(--hw-neutral-50)]" : ""}>
+                      <td className="px-4 py-2.5 text-[var(--hw-neutral-900)] whitespace-nowrap">
+                        {row.priceDate ? new Date(typeof row.priceDate === 'string' && row.priceDate.length === 10 ? row.priceDate + "T00:00:00" : row.priceDate).toLocaleDateString('en-US', { 
+                          month: 'short', 
+                          day: 'numeric' 
+                        }) : '–'}
+                        {isTodayRow && <span className="ml-1.5 text-[10px] font-semibold text-[var(--hw-green-700)]">{t("farmer.commodityDetail.today", {}, "Today")}</span>}
+                      </td>
+                      <td className="px-4 py-2.5 text-[var(--hw-neutral-900)] whitespace-nowrap italic text-[12px]">
+                        {row.variety || '–'}
+                      </td>
+                      <td className="px-4 py-2.5 text-right font-semibold text-[var(--hw-neutral-900)] whitespace-nowrap">
+                        {row.prevailPrice != null ? `₱${Number(row.prevailPrice).toFixed(2)}` : '–'}
+                      </td>
+                      <td className="px-4 py-2.5 text-right whitespace-nowrap">
+                        {row.change == null || row.change === 0 ? (
+                          <span className="text-[var(--hw-neutral-900)]">—</span>
+                        ) : (
+                          <span className={row.change > 0 ? "text-emerald-600 font-medium" : "text-red-500 font-medium"}>
+                            {row.change > 0 ? "+" : ""}₱{Number(row.change).toFixed(2)}
+                          </span>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })
               )}
             </tbody>
           </table>
+          </div>
 
           {displayRecords.length > 0 && (
             <div className="px-4 py-3 border-t border-[var(--hw-neutral-100)] flex items-center justify-between">
               <button
                 type="button"
                 onClick={handleOpenRecordsModal}
-                disabled={loadingMore}
-                className="text-[13px] font-medium text-[var(--hw-green-700)] hover:opacity-70 transition-opacity flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                className="text-[13px] font-medium text-[var(--hw-green-700)] hover:opacity-70 transition-opacity flex items-center gap-1.5 cursor-pointer"
               >
-                {loadingMore ? (
-                  <>
-                    <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                    {t("common.loading", {}, "Loading...")}
-                  </>
-                ) : (
-                  t("farmer.commodityDetail.view_more", {}, "View more records")
-                )}
+                {t("farmer.commodityDetail.view_more", {}, "View more records")}
               </button>
             </div>
           )}
@@ -927,7 +997,7 @@ function CommodityDetailPage() {
                   {t("farmer.commodityDetail.recent_records", {}, "Recent price records")}
                 </h3>
                 <p className="text-[12px] text-[var(--hw-neutral-600)] mt-0.5">
-                  {commodity?.name || ''} · {MARKET_LABEL[market] || '–'} · {modalRecords[0]?.location || priceRecords[0]?.location || 'Davao City'}
+                  {commodity?.baseName || commodity?.name || ''} · {MARKET_LABEL[market] || '–'} · {t(activeRangeLabel.key, {}, activeRangeLabel.fallback)} · {allVarietyRecords[0]?.location || priceRecords[0]?.location || 'Davao City'}
                 </p>
               </div>
               <button
@@ -942,77 +1012,99 @@ function CommodityDetailPage() {
 
             {/* Modal Body - Records Table Only */}
             <div className="overflow-y-auto flex-1 divide-y divide-[var(--hw-neutral-100)]">
-              {loadingMore && modalRecords.length === 0 ? (
+              {recordsLoading && !allVarietyRecordsData ? (
                 <div className="p-8 text-center text-[13px] text-[var(--hw-neutral-500)] flex flex-col items-center justify-center gap-2">
                   <RefreshCw className="w-5 h-5 animate-spin text-[var(--hw-green-700)]" />
                   <span>{t("common.loading", {}, "Loading records...")}</span>
                 </div>
-              ) : (modalRecords.length > 0 ? modalRecords : priceRecords).length === 0 ? (
+              ) : allVarietyRecords.length === 0 ? (
                 <div className="p-8 text-center text-[13px] text-[var(--hw-neutral-500)]">
-                  {t("farmer.commodityDetail.no_records", {}, "No recent price records available.")}
+                  <p>{t("farmer.commodityDetail.no_records_for_period", { days: recordsDays }, `No price records available for the last ${recordsDays} days.`)}</p>
+                  {recordsDays < 28 && (
+                    <p className="mt-1 text-[12px] text-[var(--hw-neutral-500)]">
+                      {t("farmer.commodityDetail.try_longer_range", {}, "Try selecting a longer date range.")}
+                    </p>
+                  )}
                 </div>
               ) : (
-                <table className="w-full text-[13px]">
-                  <thead className="sticky top-0 bg-[var(--hw-neutral-50)] border-b border-[var(--hw-neutral-100)] z-10 shadow-xs">
-                    <tr>
-                      <th className="text-left px-4 py-2.5 font-semibold text-[var(--hw-neutral-900)]">
-                        {t("common.date", {}, "Date")}
-                      </th>
-                      <th className="text-left px-4 py-2.5 font-semibold text-[var(--hw-neutral-900)]">
-                        {t("farmer.commodityDetail.variety", {}, "Variety")}
-                      </th>
-                      <th className="text-right px-4 py-2.5 font-semibold text-[var(--hw-neutral-900)]">
-                        {t("farmer.commodityDetail.price", {}, "Price")}
-                      </th>
-                      <th className="text-right px-4 py-2.5 font-semibold text-[var(--hw-neutral-900)]">
-                        {t("farmer.commodityDetail.change", {}, "Change")}
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-[var(--hw-neutral-100)]">
-                    {(modalRecords.length > 0 ? modalRecords : priceRecords).map((row, i) => (
-                      <tr
-                        key={row.recordId || i}
-                        className={row.isToday ? "bg-[var(--hw-green-50)]/40" : "hover:bg-[var(--hw-neutral-50)] transition-colors"}
-                      >
-                        <td className="px-4 py-2.5 text-[var(--hw-neutral-900)] whitespace-nowrap">
-                          {row.priceDate ? new Date(typeof row.priceDate === 'string' && row.priceDate.length === 10 ? row.priceDate + "T00:00:00" : row.priceDate).toLocaleDateString('en-US', {
-                            month: 'short',
-                            day: 'numeric',
-                            year: 'numeric'
-                          }) : '–'}
-                          {row.isToday && (
-                            <span className="ml-1.5 text-[10px] font-semibold text-[var(--hw-green-700)]">
-                              {t("farmer.commodityDetail.today", {}, "Today")}
-                            </span>
-                          )}
-                        </td>
-                        <td className="px-4 py-2.5 text-[var(--hw-neutral-900)] whitespace-nowrap italic text-[12px]">
-                          {row.variety || commodity.variety || '–'}
-                        </td>
-                        <td className="px-4 py-2.5 text-right font-semibold text-[var(--hw-neutral-900)] whitespace-nowrap">
-                          {row.prevailPrice != null ? `₱${Number(row.prevailPrice).toFixed(2)}` : '–'}
-                        </td>
-                        <td className="px-4 py-2.5 text-right whitespace-nowrap">
-                          {row.change == null || row.change === 0 ? (
-                            <span className="text-[var(--hw-neutral-900)]">—</span>
-                          ) : (
-                            <span className={row.change > 0 ? "text-emerald-600 font-medium" : "text-red-500 font-medium"}>
-                              {row.change > 0 ? "+" : ""}₱{Number(row.change).toFixed(2)}
-                            </span>
-                          )}
-                        </td>
+                <>
+                  <table className="w-full text-[13px]">
+                    <thead className="sticky top-0 bg-[var(--hw-neutral-50)] border-b border-[var(--hw-neutral-100)] z-10 shadow-xs">
+                      <tr>
+                        <th className="text-left px-4 py-2.5 font-semibold text-[var(--hw-neutral-900)]">
+                          {t("common.date", {}, "Date")}
+                        </th>
+                        <th className="text-left px-4 py-2.5 font-semibold text-[var(--hw-neutral-900)]">
+                          {t("farmer.commodityDetail.variety", {}, "Variety")}
+                        </th>
+                        <th className="text-right px-4 py-2.5 font-semibold text-[var(--hw-neutral-900)]">
+                          {t("farmer.commodityDetail.price", {}, "Price")}
+                        </th>
+                        <th className="text-right px-4 py-2.5 font-semibold text-[var(--hw-neutral-900)]">
+                          {t("farmer.commodityDetail.change", {}, "Change")}
+                        </th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
+                    </thead>
+                    <tbody className="divide-y divide-[var(--hw-neutral-100)]">
+                      {modalVisibleRecords.map((row, i) => {
+                        const rowDateIso = String(row.priceDate || "").slice(0, 10);
+                        const isTodayRow = row.isToday || rowDateIso === todayIso;
+                        return (
+                          <tr
+                            key={row.recordId || i}
+                            className={isTodayRow ? "bg-[var(--hw-green-50)]/40" : "hover:bg-[var(--hw-neutral-50)] transition-colors"}
+                          >
+                            <td className="px-4 py-2.5 text-[var(--hw-neutral-900)] whitespace-nowrap">
+                              {row.priceDate ? new Date(typeof row.priceDate === 'string' && row.priceDate.length === 10 ? row.priceDate + "T00:00:00" : row.priceDate).toLocaleDateString('en-US', {
+                                month: 'short',
+                                day: 'numeric',
+                                year: 'numeric'
+                              }) : '–'}
+                              {isTodayRow && (
+                                <span className="ml-1.5 text-[10px] font-semibold text-[var(--hw-green-700)]">
+                                  {t("farmer.commodityDetail.today", {}, "Today")}
+                                </span>
+                              )}
+                            </td>
+                            <td className="px-4 py-2.5 text-[var(--hw-neutral-900)] whitespace-nowrap italic text-[12px]">
+                              {row.variety || '–'}
+                            </td>
+                            <td className="px-4 py-2.5 text-right font-semibold text-[var(--hw-neutral-900)] whitespace-nowrap">
+                              {row.prevailPrice != null ? `₱${Number(row.prevailPrice).toFixed(2)}` : '–'}
+                            </td>
+                            <td className="px-4 py-2.5 text-right whitespace-nowrap">
+                              {row.change == null || row.change === 0 ? (
+                                <span className="text-[var(--hw-neutral-900)]">—</span>
+                              ) : (
+                                <span className={row.change > 0 ? "text-emerald-600 font-medium" : "text-red-500 font-medium"}>
+                                  {row.change > 0 ? "+" : ""}₱{Number(row.change).toFixed(2)}
+                                </span>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                  {hasMoreModalRecords && (
+                    <div className="px-4 py-3 text-center">
+                      <button
+                        type="button"
+                        onClick={() => setModalPageLimit((prev) => prev + 50)}
+                        className="text-[13px] font-medium text-[var(--hw-green-700)] hover:opacity-75 cursor-pointer"
+                      >
+                        {t("farmer.commodityDetail.load_more_records", {}, "Load more records")}
+                      </button>
+                    </div>
+                  )}
+                </>
               )}
             </div>
 
             {/* Modal Footer */}
             <div className="px-5 py-3 border-t border-[var(--hw-neutral-100)] bg-[var(--hw-neutral-50)] flex items-center justify-between">
               <span className="text-[12px] text-[var(--hw-neutral-600)]">
-                {(modalRecords.length > 0 ? modalRecords : priceRecords).length} {t("farmer.commodityDetail.records_count", {}, "records")}
+                {allVarietyRecords.length} {t("farmer.commodityDetail.records_count", {}, "records")}
               </span>
               <button
                 type="button"

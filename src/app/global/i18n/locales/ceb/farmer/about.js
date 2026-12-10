@@ -14,7 +14,7 @@ export const about = {
   faq1_q: "Unsaon nako pag-update sa lokasyon sa akong umahan?",
   faq1_a: "Adto sa Settings → Profile sa Umahan unya i-tap ang \"Gamita ang akong lokasyon\" aron awtomatikong makuha ang imong lokasyon, o mano-manong usba ang mga field sa Siyudad, Distrito, ug Barangay.",
   faq2_q: "Unsaon nako pag-ilis sa akong mga paboritong tanom?",
-  faq2_a: "Adto sa Settings → Profile sa Umahan unya pilia o tangtanga ang mga tanom gikan sa listahan. Mahimo sab nimong usbon ang klase o variety nga gusto nimo itanom sa matag gulay.",
+  faq2_a: "Adto sa Settings → Profile sa Umahan unya pilia o tangtanga ang mga tanom gikan sa listahan. Mahimo sab nimong usbon ang klase nga gusto nimo itanom sa matag gulay.",
   faq3_q: "Nganong mausab man ang mga tambag o advisory sa pagtanom?",
   faq3_a: "Ang mga tambag ma-update base sa kasamtangang presyo sa merkado, kahimtang sa panahon, ug datos sa ting-ani. Ang mga kausaban nagpakita sa pinakabag-ong impormasyon nga anaa.",
   faq4_q: "Magamit ba nako ang HarvestWise bisan hinay o walay internet?",

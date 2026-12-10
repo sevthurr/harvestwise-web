@@ -166,17 +166,23 @@ describe("CommodityDetail price detail caching", () => {
 
   it("fetches extended records and displays records in modal when View more records is clicked", async () => {
     const client = makeClient();
+    const today = new Date();
+    const fmt = (offsetDays) => {
+      const d = new Date(today);
+      d.setUTCDate(d.getUTCDate() - offsetDays);
+      return d.toISOString().slice(0, 10);
+    };
     const initialRecords = [
-      { record_id: "r1", price_date: "2026-10-12", prevail_price: 90, change: -5 },
-      { record_id: "r2", price_date: "2026-10-11", prevail_price: 95, change: 5 },
-      { record_id: "r3", price_date: "2026-10-10", prevail_price: 90, change: 5 },
-      { record_id: "r4", price_date: "2026-10-09", prevail_price: 85, change: -5 },
-      { record_id: "r5", price_date: "2026-10-08", prevail_price: 90, change: 0 },
+      { record_id: "r1", commodity_id: "COM-0001", variety: "Galaxy", price_date: fmt(0), prevail_price: 90, change: -5 },
+      { record_id: "r2", commodity_id: "COM-0001", variety: "Galaxy", price_date: fmt(1), prevail_price: 95, change: 5 },
+      { record_id: "r3", commodity_id: "COM-0001", variety: "Galaxy", price_date: fmt(2), prevail_price: 90, change: 5 },
+      { record_id: "r4", commodity_id: "COM-0001", variety: "Galaxy", price_date: fmt(3), prevail_price: 85, change: -5 },
+      { record_id: "r5", commodity_id: "COM-0001", variety: "Galaxy", price_date: fmt(4), prevail_price: 90, change: 0 },
     ];
     const extendedRecords = [
       ...initialRecords,
-      { record_id: "r6", price_date: "2026-10-07", prevail_price: 90, change: 0 },
-      { record_id: "r7", price_date: "2026-10-06", prevail_price: 90, change: 0 },
+      { record_id: "r6", commodity_id: "COM-0002", variety: "Mestisa", price_date: fmt(5), prevail_price: 90, change: 0 },
+      { record_id: "r7", commodity_id: "COM-0002", variety: "Mestisa", price_date: fmt(6), prevail_price: 90, change: 0 },
     ];
 
     client.setQueryData(
@@ -199,9 +205,7 @@ describe("CommodityDetail price detail caching", () => {
       }
       return { ok: true, status: 200 };
     });
-    parseResponse.mockImplementation(async (res) => {
-      return extendedRecords;
-    });
+    parseResponse.mockImplementation(async () => extendedRecords);
 
     const user = userEvent.setup();
     renderPage(client);
@@ -210,18 +214,18 @@ describe("CommodityDetail price detail caching", () => {
 
     // Initially modal is not open
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-    expect(screen.getByText("View more records")).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText("View more records")).toBeInTheDocument());
+
+    // Verify it called /records endpoint with 28-day all-variety params
+    const recordsCall = apiGet.mock.calls.find(([url]) =>
+      String(url).includes("/prices/COM-0001/records") &&
+      String(url).includes("days=28") &&
+      String(url).includes("include_all_varieties=true")
+    );
+    expect(recordsCall).toBeDefined();
 
     // Click "View more records"
     await user.click(screen.getByText("View more records"));
-
-    // Verify it called /records endpoint
-    await waitFor(() => {
-      const recordsCall = apiGet.mock.calls.find(([url]) =>
-        String(url).includes("/prices/COM-0001/records")
-      );
-      expect(recordsCall).toBeDefined();
-    });
 
     // Modal dialog should now be open displaying records and count
     await waitFor(() => {

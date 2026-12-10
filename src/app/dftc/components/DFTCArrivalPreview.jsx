@@ -1,6 +1,6 @@
 import React, { useState, useRef, useMemo, useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { AlertCircle, ChevronLeft, ChevronRight } from "lucide-react";
+import { AlertCircle } from "lucide-react";
 import { apiGet, parseResponse } from "../../global/api";
 import { DFTC_DAILY_CACHE_TIME } from "../../global/hooks/dftcWorkspaceQueries";
 import { DFTCReportShell, DEFAULT_PERSONNEL } from "./DFTCReportShell";
@@ -16,6 +16,66 @@ const OTHER_BG = "#92d050";
 const TOTAL_BG = "#ffff00";
 const TOTAL_CELL_BG = "#ffffea";
 const BORDER_COLOR = "#000000";
+
+const ARRIVAL_FORMATS = ["PDF", "Excel"];
+
+function formatRowOtherSource(row) {
+  if (!row) return "";
+  const otherVol = Number(row.other_source_volume_kg);
+  if (!Number.isFinite(otherVol) || otherVol <= 0) return "";
+  if (Array.isArray(row.other_source_locations) && row.other_source_locations.length > 0) {
+    return row.other_source_locations.map((s) => String(s || "").trim()).filter(Boolean).join(", ");
+  }
+  const raw = typeof row.origin_province === "string" ? row.origin_province.trim() : "";
+  return raw;
+}
+
+function estimateExcelRowHeight(sourceText, charsPerLine = 24, baseHeight = 18, lineHeight = 14) {
+  if (!sourceText) return baseHeight;
+  const lines = Math.max(1, Math.ceil(sourceText.length / charsPerLine));
+  return Math.max(baseHeight, lines * lineHeight + 6);
+}
+
+function paginateArrivalRows(rows, isPortrait) {
+  if (!rows || rows.length === 0) return [{ rows: [], offset: 0 }];
+  const maxRows = isPortrait ? 30 : 18;
+  const maxHeightPx = isPortrait ? 900 : 540;
+  const sourceCharsPerLine = isPortrait ? 16 : 24;
+  const commodityCharsPerLine = isPortrait ? 24 : 34;
+  const baseRowPx = isPortrait ? 24 : 26;
+  const extraLinePx = isPortrait ? 13 : 14;
+
+  const pages = [];
+  let current = [];
+  let currentHeight = 0;
+  let offset = 0;
+
+  for (let i = 0; i < rows.length; i++) {
+    const r = rows[i];
+    const sourceText = formatRowOtherSource(r);
+    const commText = r.variety && r.variety !== "Regular"
+      ? `${r.commodity_name || ""} (${r.variety})`
+      : (r.commodity_name || "");
+    const sourceLines = sourceText ? Math.max(1, Math.ceil(sourceText.length / sourceCharsPerLine)) : 1;
+    const commLines = commText ? Math.max(1, Math.ceil(commText.length / commodityCharsPerLine)) : 1;
+    const rowLines = Math.max(sourceLines, commLines);
+    const rowPx = baseRowPx + (rowLines - 1) * extraLinePx;
+
+    if (current.length > 0 && (current.length >= maxRows || currentHeight + rowPx > maxHeightPx)) {
+      pages.push({ rows: current, offset });
+      offset += current.length;
+      current = [r];
+      currentHeight = rowPx;
+    } else {
+      current.push(r);
+      currentHeight += rowPx;
+    }
+  }
+  if (current.length > 0) {
+    pages.push({ rows: current, offset });
+  }
+  return pages;
+}
 
 // For blank cells, do not add "-" or "—", just leave it blank
 function numStr(value) {
@@ -153,26 +213,27 @@ function ArrivalVolumeReportPage({
 
       <table style={{ borderCollapse: "collapse", width: "100%", fontSize: 12, tableLayout: "fixed" }}>
         <colgroup>
-          <col style={{ width: "6%" }} />
-          <col style={{ width: "30%" }} />
-          <col style={{ width: "14%" }} />
-          <col style={{ width: "11%" }} />
-          <col style={{ width: "14%" }} />
-          <col style={{ width: "11%" }} />
-          <col style={{ width: "14%" }} />
+          <col style={{ width: "5%" }} />
+          <col style={{ width: "24%" }} />
+          <col style={{ width: "12%" }} />
+          <col style={{ width: "9%" }} />
+          <col style={{ width: "12%" }} />
+          <col style={{ width: "9%" }} />
+          <col style={{ width: "17%" }} />
+          <col style={{ width: "12%" }} />
         </colgroup>
         <thead>
           <tr>
-            <th rowSpan={2} style={{ ...cellHeader("#ffffff"), width: "6%" }}>No.</th>
-            <th rowSpan={2} style={{ ...cellHeader("#ffffff"), textAlign: "left", width: "30%" }}>Commodity</th>
+            <th rowSpan={2} style={{ ...cellHeader("#ffffff"), width: "5%" }}>No.</th>
+            <th rowSpan={2} style={{ ...cellHeader("#ffffff"), textAlign: "left", width: "24%" }}>Commodity</th>
             <th colSpan={2} style={cellHeader(FARM_BG)}>
               <span>Farm Source</span>
               <span style={{ display: "none" }}>VOLUME BY SOURCE (KG)</span>
             </th>
-            <th colSpan={2} style={cellHeader(OTHER_BG)}>
+            <th colSpan={3} style={cellHeader(OTHER_BG)}>
               <span>Other Sources</span>
             </th>
-            <th rowSpan={2} style={cellHeader(TOTAL_BG)}>
+            <th rowSpan={2} style={{ ...cellHeader(TOTAL_BG), width: "12%" }}>
               <span>Overall Total</span>
               <span style={{ display: "none" }}>OVERALL</span>
             </th>
@@ -182,12 +243,14 @@ function ArrivalVolumeReportPage({
             <th style={cellHeader(FARM_BG)}>Percentage (%)</th>
             <th style={cellHeader(OTHER_BG)}>Volume (kg)</th>
             <th style={cellHeader(OTHER_BG)}>Percentage (%)</th>
+            <th style={cellHeader(OTHER_BG)}>Source</th>
           </tr>
         </thead>
         <tbody>
           {rows.map((r, i) => {
             const farmVol = r.farm_source_volume_kg;
             const otherVol = r.other_source_volume_kg;
+            const otherSourceText = formatRowOtherSource(r);
             const hasData = farmVol != null || otherVol != null || r.volume_kg != null;
             const rowTotal = r.volume_kg != null
               ? r.volume_kg
@@ -198,7 +261,7 @@ function ArrivalVolumeReportPage({
             return (
               <tr key={`${r.commodity_name}-${r.variety}-${offset + i}`}>
                 <td style={cellBase({ textAlign: "center" })}>{offset + i + 1}</td>
-                <td style={cellBase({ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" })}>
+                <td style={cellBase({ whiteSpace: "normal", wordBreak: "break-word" })}>
                   <strong>{r.commodity_name || "—"}</strong>
                   {r.variety && r.variety !== "Regular" && (
                     <span style={{ fontWeight: "normal" }}> ({r.variety})</span>
@@ -208,6 +271,9 @@ function ArrivalVolumeReportPage({
                 <td style={cellBase({ textAlign: "center" })}>{pctStr(farmVol, rowTotal)}</td>
                 <td style={cellBase({ textAlign: "right" })}>{numStr(otherVol)}</td>
                 <td style={cellBase({ textAlign: "center" })}>{pctStr(otherVol, rowTotal)}</td>
+                <td style={cellBase({ textAlign: "left", whiteSpace: "normal", wordBreak: "break-word", overflowWrap: "anywhere", lineHeight: 1.25 })}>
+                  {otherSourceText}
+                </td>
                 <td style={cellBase({ textAlign: "right", fontWeight: "bold", background: rowTotal ? TOTAL_CELL_BG : "transparent" })}>
                   {numStr(rowTotal)}
                 </td>
@@ -216,7 +282,7 @@ function ArrivalVolumeReportPage({
           })}
           {rows.length === 0 && (
             <tr>
-              <td colSpan={7} style={cellBase({ textAlign: "center", fontStyle: "italic", padding: "16px" })}>
+              <td colSpan={8} style={cellBase({ textAlign: "center", fontStyle: "italic", padding: "16px" })}>
                 No volume records for this submission.
               </td>
             </tr>
@@ -229,6 +295,7 @@ function ArrivalVolumeReportPage({
               <td style={cellBase({ textAlign: "center", fontWeight: "bold" })}>{pctStr(totalFarmVolume, totalVolume)}</td>
               <td style={cellBase({ textAlign: "right", fontWeight: "bold" })}>{numStr(totalOtherVolume)}</td>
               <td style={cellBase({ textAlign: "center", fontWeight: "bold" })}>{pctStr(totalOtherVolume, totalVolume)}</td>
+              <td style={cellBase({ textAlign: "left" })}></td>
               <td style={cellBase({ textAlign: "right", fontWeight: "bold", background: TOTAL_BG })}>
                 {numStr(totalVolume)}
               </td>
@@ -289,12 +356,13 @@ function countPopulatedArrivalRows(rows) {
  * - Complete Excel workbook export matching the original workbook (including rankings)
  */
 function DFTCArrivalPreview({ file, onClose }) {
-  const [format, setFormat] = useState("IMG");
+  const [format, setFormat] = useState("PDF");
   const [orientation, setOrientation] = useState("landscape");
-  const [imgPage, setImgPage] = useState(0);
+  const [excelSheet, setExcelSheet] = useState("OVERALL TOTAL");
   const [dlState, setDlState] = useState("idle");
   const [personnel, setPersonnel] = useState(DEFAULT_PERSONNEL);
   const pageRefs = useRef([]);
+  const activeFormat = ARRIVAL_FORMATS.includes(format) ? format : "PDF";
 
   const submissionId = file.submissionId || file.id;
 
@@ -362,66 +430,13 @@ function DFTCArrivalPreview({ file, onClose }) {
   const reportingDate = formatDisplayDate(submission?.reporting_date || file.reportingDate);
   const monthYearStr = formatDisplayMonthYear(submission?.reporting_date || file.reportingDate);
 
-  // For image format: strictly 4 images for large catalogue, single image for small dataset
-  const imgPages = useMemo(() => {
-    const count = rows.length > 22 ? 4 : 1;
-    const perPage = Math.max(1, Math.ceil(rows.length / count));
-    const out = [];
-    for (let i = 0; i < count; i++) {
-      out.push({
-        rows: rows.slice(i * perPage, (i + 1) * perPage),
-        offset: i * perPage
-      });
-    }
-    return out;
-  }, [rows]);
-
-  // For PDF format: comfortable un-cramped rows per page (18 rows/page in landscape, 30 rows/page in portrait)
+  // Content-aware PDF pagination (consistent between preview and downloaded PDF)
   const isPortrait = orientation === "portrait";
-  const pdfRowsPerPage = isPortrait ? 30 : 18;
-  const totalPdfPages = Math.max(1, Math.ceil(rows.length / pdfRowsPerPage));
-  const pdfPages = useMemo(() => {
-    const out = [];
-    for (let i = 0; i < totalPdfPages; i++) {
-      out.push({
-        rows: rows.slice(i * pdfRowsPerPage, (i + 1) * pdfRowsPerPage),
-        offset: i * pdfRowsPerPage
-      });
-    }
-    return out;
-  }, [rows, pdfRowsPerPage, totalPdfPages]);
-
-  async function downloadImages() {
-    setDlState("generating-img");
-    try {
-      const html2canvas = (await import("html2canvas")).default;
-      const JSZip = (await import("jszip")).default;
-      const blobs = [];
-      const count = imgPages.length; // strictly 4
-      for (let i = 0; i < count; i++) {
-        const el = pageRefs.current[i];
-        if (!el) continue;
-        const canvas = await html2canvas(el, { scale: 2, backgroundColor: "#ffffff", useCORS: true });
-        const blob = await new Promise((resolve, reject) => {
-          canvas.toBlob((b) => b ? resolve(b) : reject(new Error("toBlob failed")), "image/png");
-        });
-        blobs.push(blob);
-      }
-      const base = `DFTC-Arrival-Volume-${reportingDateShort || "report"}`;
-      if (blobs.length === 1) {
-        triggerDownload(URL.createObjectURL(blobs[0]), `${base}-Page-1.png`);
-      } else {
-        const zip = new JSZip();
-        blobs.forEach((blob, i) => zip.file(`${base}-Page-${i + 1}.png`, blob));
-        const content = await zip.generateAsync({ type: "blob" });
-        triggerDownload(URL.createObjectURL(content), `${base}-Images.zip`);
-      }
-      setDlState("idle");
-    } catch (err) {
-      console.error("IMG generation error:", err);
-      setDlState("error-img");
-    }
-  }
+  const pdfPages = useMemo(
+    () => paginateArrivalRows(rows, isPortrait),
+    [rows, isPortrait]
+  );
+  const totalPdfPages = pdfPages.length;
 
   async function downloadPDF() {
     setDlState("generating-pdf");
@@ -457,9 +472,7 @@ function DFTCArrivalPreview({ file, onClose }) {
         const baseCanvasWidth = canvases[0]?.width || (isPortrait ? 1520 : 2040);
         const maxCanvasHeight = Math.max(...canvases.map((c) => c.height));
 
-        const uniformRatio = isPortrait
-          ? Math.min(targetW / baseCanvasWidth, maxH / maxCanvasHeight)
-          : targetW / baseCanvasWidth;
+        const uniformRatio = Math.min(targetW / baseCanvasWidth, maxH / maxCanvasHeight);
         const w = baseCanvasWidth * uniformRatio;
         const x = (pdfW - w) / 2;
 
@@ -506,13 +519,14 @@ function DFTCArrivalPreview({ file, onClose }) {
       });
 
       ws.columns = [
-        { key: "no", width: 8 },
-        { key: "commodity", width: 32 },
-        { key: "farmVol", width: 22 },
-        { key: "farmPct", width: 18 },
-        { key: "otherVol", width: 22 },
-        { key: "otherPct", width: 18 },
-        { key: "totalVol", width: 22 }
+        { key: "no", width: 7 },
+        { key: "commodity", width: 30 },
+        { key: "farmVol", width: 18 },
+        { key: "farmPct", width: 14 },
+        { key: "otherVol", width: 18 },
+        { key: "otherPct", width: 14 },
+        { key: "otherSource", width: 28 },
+        { key: "totalVol", width: 20 }
       ];
 
       const borderThin = {
@@ -526,26 +540,26 @@ function DFTCArrivalPreview({ file, onClose }) {
       const r1 = ws.addRow(["VOLUME (KG) OF COMMODITIES DROPPED AT DFTC"]);
       r1.font = { bold: true, size: 12, name: "Tahoma" };
       r1.alignment = { horizontal: "center", vertical: "middle" };
-      ws.mergeCells(`A${r1.number}:G${r1.number}`);
+      ws.mergeCells(`A${r1.number}:H${r1.number}`);
 
       // Row 2: Subtitle
       const r2 = ws.addRow([`For the Month of ${monthYearStr || reportingDate}`]);
       r2.font = { size: 12, name: "Tahoma" };
       r2.alignment = { horizontal: "center", vertical: "middle" };
-      ws.mergeCells(`A${r2.number}:G${r2.number}`);
+      ws.mergeCells(`A${r2.number}:H${r2.number}`);
 
       // Row 3: Blank
       ws.addRow([]);
 
       // Row 4 & 5: Banded Headers
-      const hRow1 = ws.addRow(["No.", "Commodity", "FARM SOURCE", "", "OTHER SOURCES", "", "OVERALL TOTAL"]);
-      const hRow2 = ws.addRow(["", "", "Volume (kg)", "Percentage (%)", "Volume (kg)", "Percentage (%)", ""]);
+      const hRow1 = ws.addRow(["No.", "Commodity", "FARM SOURCE", "", "OTHER SOURCES", "", "", "OVERALL TOTAL"]);
+      const hRow2 = ws.addRow(["", "", "Volume (kg)", "Percentage (%)", "Volume (kg)", "Percentage (%)", "Source", ""]);
 
       ws.mergeCells(`A${hRow1.number}:A${hRow2.number}`);
       ws.mergeCells(`B${hRow1.number}:B${hRow2.number}`);
       ws.mergeCells(`C${hRow1.number}:D${hRow1.number}`);
-      ws.mergeCells(`E${hRow1.number}:F${hRow1.number}`);
-      ws.mergeCells(`G${hRow1.number}:G${hRow2.number}`);
+      ws.mergeCells(`E${hRow1.number}:G${hRow1.number}`);
+      ws.mergeCells(`H${hRow1.number}:H${hRow2.number}`);
 
       const applyHeaderStyle = (cell, bg, isBold = true) => {
         cell.font = { bold: isBold, size: 11, name: "Tahoma" };
@@ -563,7 +577,8 @@ function DFTCArrivalPreview({ file, onClose }) {
         applyHeaderStyle(row.getCell(4), FARM_BG);
         applyHeaderStyle(row.getCell(5), OTHER_BG);
         applyHeaderStyle(row.getCell(6), OTHER_BG);
-        applyHeaderStyle(row.getCell(7), TOTAL_BG);
+        applyHeaderStyle(row.getCell(7), OTHER_BG);
+        applyHeaderStyle(row.getCell(8), TOTAL_BG);
       });
 
       // Rows 6+: Data rows
@@ -576,6 +591,7 @@ function DFTCArrivalPreview({ file, onClose }) {
         const hasOther = otherVal !== null && !isNaN(otherVal);
         const rowSum = (hasFarm ? farmVal : 0) + (hasOther ? otherVal : 0);
         const hasAny = (hasFarm && farmVal > 0) || (hasOther && otherVal > 0);
+        const sourceText = formatRowOtherSource(r);
 
         const commodityName = r.variety && r.variety !== "Regular"
           ? `${r.commodity_name || ""} (${r.variety})`
@@ -586,25 +602,27 @@ function DFTCArrivalPreview({ file, onClose }) {
           commodityName,
           hasFarm ? farmVal : null,
           hasAny && rowSum > 0 && hasFarm && farmVal > 0
-            ? { formula: `IF(G${rowNum}>0, C${rowNum}/G${rowNum}, "")`, result: farmVal / rowSum }
-            : (hasAny ? { formula: `IF(G${rowNum}>0, C${rowNum}/G${rowNum}, "")` } : null),
+            ? { formula: `IF(H${rowNum}>0, C${rowNum}/H${rowNum}, "")`, result: farmVal / rowSum }
+            : (hasAny ? { formula: `IF(H${rowNum}>0, C${rowNum}/H${rowNum}, "")` } : null),
           hasOther ? otherVal : null,
           hasAny && rowSum > 0 && hasOther && otherVal > 0
-            ? { formula: `IF(G${rowNum}>0, E${rowNum}/G${rowNum}, "")`, result: otherVal / rowSum }
-            : (hasAny ? { formula: `IF(G${rowNum}>0, E${rowNum}/G${rowNum}, "")` } : null),
+            ? { formula: `IF(H${rowNum}>0, E${rowNum}/H${rowNum}, "")`, result: otherVal / rowSum }
+            : (hasAny ? { formula: `IF(H${rowNum}>0, E${rowNum}/H${rowNum}, "")` } : null),
+          sourceText || "",
           hasAny
             ? { formula: `IF(OR(C${rowNum}>0, E${rowNum}>0), SUM(C${rowNum}, E${rowNum}), "")`, result: rowSum }
             : null
         ]);
 
         dataRow.font = { size: 11, name: "Tahoma" };
+        dataRow.height = estimateExcelRowHeight(sourceText, 24, 18, 14);
 
         const c1 = dataRow.getCell(1);
         c1.alignment = { horizontal: "center", vertical: "middle" };
         c1.border = borderThin;
 
         const c2 = dataRow.getCell(2);
-        c2.alignment = { horizontal: "left", vertical: "middle" };
+        c2.alignment = { horizontal: "left", vertical: "middle", wrapText: true };
         c2.border = borderThin;
 
         const c3 = dataRow.getCell(3);
@@ -628,9 +646,13 @@ function DFTCArrivalPreview({ file, onClose }) {
         c6.border = borderThin;
 
         const c7 = dataRow.getCell(7);
-        c7.numFmt = "_-* #,##0.00_-;-* #,##0.00_-;_-* \"-\"??_-;_-@_-";
-        c7.alignment = { horizontal: "right", vertical: "middle" };
+        c7.alignment = { horizontal: "left", vertical: "middle", wrapText: true };
         c7.border = borderThin;
+
+        const c8 = dataRow.getCell(8);
+        c8.numFmt = "_-* #,##0.00_-;-* #,##0.00_-;_-* \"-\"??_-;_-@_-";
+        c8.alignment = { horizontal: "right", vertical: "middle" };
+        c8.border = borderThin;
       });
 
       // Total Row
@@ -640,18 +662,19 @@ function DFTCArrivalPreview({ file, onClose }) {
         "",
         "TOTAL",
         { formula: `SUM(C${dataStartRow}:C${dataEndRow})`, result: totalFarmVolume },
-        totalVolume > 0 ? { formula: `C${totRowNum}/G${totRowNum}`, result: totalFarmVolume / totalVolume } : 0,
+        totalVolume > 0 ? { formula: `C${totRowNum}/H${totRowNum}`, result: totalFarmVolume / totalVolume } : 0,
         { formula: `SUM(E${dataStartRow}:E${dataEndRow})`, result: totalOtherVolume },
-        totalVolume > 0 ? { formula: `E${totRowNum}/G${totRowNum}`, result: totalOtherVolume / totalVolume } : 0,
-        { formula: `SUM(G${dataStartRow}:G${dataEndRow})`, result: totalVolume }
+        totalVolume > 0 ? { formula: `E${totRowNum}/H${totRowNum}`, result: totalOtherVolume / totalVolume } : 0,
+        "",
+        { formula: `SUM(H${dataStartRow}:H${dataEndRow})`, result: totalVolume }
       ]);
 
       totalRow.font = { bold: true, size: 11, name: "Tahoma" };
-      for (let c = 1; c <= 7; c++) {
+      for (let c = 1; c <= 8; c++) {
         const cell = totalRow.getCell(c);
         cell.border = borderThin;
-        if (c === 2) cell.alignment = { horizontal: "left", vertical: "middle" };
-        else if (c === 3 || c === 5 || c === 7) {
+        if (c === 2 || c === 7) cell.alignment = { horizontal: "left", vertical: "middle" };
+        else if (c === 3 || c === 5 || c === 8) {
           cell.alignment = { horizontal: "right", vertical: "middle" };
           cell.numFmt = "_-* #,##0.00_-;-* #,##0.00_-;_-* \"-\"??_-;_-@_-";
         } else if (c === 4 || c === 6) {
@@ -659,9 +682,9 @@ function DFTCArrivalPreview({ file, onClose }) {
           cell.numFmt = "0.00%";
         }
       }
-      totalRow.getCell(7).fill = { type: "pattern", pattern: "solid", fgColor: { argb: `FF${TOTAL_BG.replace("#", "")}` } };
+      totalRow.getCell(8).fill = { type: "pattern", pattern: "solid", fgColor: { argb: `FF${TOTAL_BG.replace("#", "")}` } };
 
-      ws.pageSetup.printArea = `A1:G${totRowNum}`;
+      ws.pageSetup.printArea = `A1:H${totRowNum}`;
 
       // Append Rankings Sections
       ws.addRow([]);
@@ -815,16 +838,16 @@ function DFTCArrivalPreview({ file, onClose }) {
       // Signature block in Excel
       ws.addRow([]);
       ws.addRow([]);
-      const p1 = ws.addRow(["Encoded by:", "", "", "", "", "Reviewed by:", ""]);
+      const p1 = ws.addRow(["Encoded by:", "", "", "", "", "Reviewed by:", "", ""]);
       p1.font = { size: 10, name: "Tahoma" };
-      const p2 = ws.addRow([personnel.encodedBy, "", "", "", "", personnel.reviewedBy || personnel.preparedBy, ""]);
+      const p2 = ws.addRow([personnel.encodedBy, "", "", "", "", personnel.reviewedBy || personnel.preparedBy, "", ""]);
       p2.font = { bold: true, underline: true, size: 11, name: "Tahoma" };
       ws.mergeCells(`A${p2.number}:E${p2.number}`);
-      ws.mergeCells(`F${p2.number}:G${p2.number}`);
-      const p3 = ws.addRow([personnel.encodedByRole, "", "", "", "", personnel.reviewedByRole || personnel.preparedByRole, ""]);
+      ws.mergeCells(`F${p2.number}:H${p2.number}`);
+      const p3 = ws.addRow([personnel.encodedByRole, "", "", "", "", personnel.reviewedByRole || personnel.preparedByRole, "", ""]);
       p3.font = { size: 10, name: "Tahoma" };
       ws.mergeCells(`A${p3.number}:E${p3.number}`);
-      ws.mergeCells(`F${p3.number}:G${p3.number}`);
+      ws.mergeCells(`F${p3.number}:H${p3.number}`);
 
       // ==========================================
       // Tab 2: FARM SOURCE
@@ -943,21 +966,22 @@ function DFTCArrivalPreview({ file, onClose }) {
       wsOther.views = [{ state: "frozen", xSplit: 2, ySplit: 5 }];
       wsOther.columns = [
         { key: "no", width: 8 },
-        { key: "commodity", width: 34 },
-        { key: "volume", width: 24 }
+        { key: "commodity", width: 32 },
+        { key: "volume", width: 22 },
+        { key: "source", width: 32 }
       ];
 
       // Row 1: Title
       const o1 = wsOther.addRow(["VOLUME (KG) OF COMMODITIES DROPPED AT DFTC"]);
       o1.font = { bold: true, size: 12, name: "Tahoma" };
       o1.alignment = { horizontal: "center", vertical: "middle" };
-      wsOther.mergeCells(`A${o1.number}:C${o1.number}`);
+      wsOther.mergeCells(`A${o1.number}:D${o1.number}`);
 
       // Row 2: Subtitle
       const o2 = wsOther.addRow([`For the Month of ${monthYearStr || reportingDate}`]);
       o2.font = { size: 12, name: "Tahoma" };
       o2.alignment = { horizontal: "center", vertical: "middle" };
-      wsOther.mergeCells(`A${o2.number}:C${o2.number}`);
+      wsOther.mergeCells(`A${o2.number}:D${o2.number}`);
 
       // Row 3: Blank
       wsOther.addRow([]);
@@ -968,15 +992,15 @@ function DFTCArrivalPreview({ file, onClose }) {
       ]);
       oNote.font = { italic: true, size: 10, name: "Tahoma" };
       oNote.alignment = { horizontal: "left", vertical: "middle" };
-      wsOther.mergeCells(`A${oNote.number}:C${oNote.number}`);
+      wsOther.mergeCells(`A${oNote.number}:D${oNote.number}`);
 
       // Row 5: Header
-      const oHdr = wsOther.addRow(["No.", "Commodity", "Volume (kg)"]);
+      const oHdr = wsOther.addRow(["No.", "Commodity", "Volume (kg)", "Source"]);
       oHdr.font = { bold: true, size: 11, name: "Tahoma" };
-      [1, 2, 3].forEach((c) => {
+      [1, 2, 3, 4].forEach((c) => {
         const cell = oHdr.getCell(c);
         cell.border = borderThin;
-        cell.alignment = { horizontal: c === 2 ? "left" : "center", vertical: "middle" };
+        cell.alignment = { horizontal: c === 2 || c === 4 ? "left" : "center", vertical: "middle", wrapText: true };
         cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: `FF${OTHER_BG.replace("#", "")}` } };
       });
 
@@ -985,6 +1009,7 @@ function DFTCArrivalPreview({ file, onClose }) {
       rows.forEach((r, i) => {
         const otherVal = r.other_source_volume_kg != null && r.other_source_volume_kg !== "" ? Number(r.other_source_volume_kg) : null;
         const hasOther = otherVal !== null && !isNaN(otherVal);
+        const sourceText = formatRowOtherSource(r);
         const commodityName = r.variety && r.variety !== "Regular"
           ? `${r.commodity_name || ""} (${r.variety})`
           : r.commodity_name || "";
@@ -992,41 +1017,49 @@ function DFTCArrivalPreview({ file, onClose }) {
         const dRow = wsOther.addRow([
           i + 1,
           commodityName,
-          hasOther ? otherVal : null
+          hasOther ? otherVal : null,
+          sourceText || ""
         ]);
         dRow.font = { size: 11, name: "Tahoma" };
+        dRow.height = estimateExcelRowHeight(sourceText, 28, 18, 14);
 
         const c1 = dRow.getCell(1);
         c1.alignment = { horizontal: "center", vertical: "middle" };
         c1.border = borderThin;
 
         const c2 = dRow.getCell(2);
-        c2.alignment = { horizontal: "left", vertical: "middle" };
+        c2.alignment = { horizontal: "left", vertical: "middle", wrapText: true };
         c2.border = borderThin;
 
         const c3 = dRow.getCell(3);
         c3.numFmt = "_-* #,##0.00_-;-* #,##0.00_-;_-* \"-\"??_-;_-@_-";
         c3.alignment = { horizontal: "right", vertical: "middle" };
         c3.border = borderThin;
+
+        const c4 = dRow.getCell(4);
+        c4.alignment = { horizontal: "left", vertical: "middle", wrapText: true };
+        c4.border = borderThin;
       });
 
       const otherEndRow = otherStartRow + rows.length - 1;
       const otherTotRow = wsOther.addRow([
         "",
         "TOTAL",
-        { formula: `SUM(C${otherStartRow}:C${otherEndRow})`, result: totalOtherVolume }
+        { formula: `SUM(C${otherStartRow}:C${otherEndRow})`, result: totalOtherVolume },
+        ""
       ]);
       otherTotRow.font = { bold: true, size: 11, name: "Tahoma" };
-      [1, 2, 3].forEach((c) => {
+      [1, 2, 3, 4].forEach((c) => {
         const cell = otherTotRow.getCell(c);
         cell.border = borderThin;
-        if (c === 2) cell.alignment = { horizontal: "left", vertical: "middle" };
+        if (c === 2 || c === 4) cell.alignment = { horizontal: "left", vertical: "middle" };
         else if (c === 3) {
           cell.alignment = { horizontal: "right", vertical: "middle" };
           cell.numFmt = "_-* #,##0.00_-;-* #,##0.00_-;_-* \"-\"??_-;_-@_-";
         }
       });
       otherTotRow.getCell(3).fill = { type: "pattern", pattern: "solid", fgColor: { argb: `FF${OTHER_BG.replace("#", "")}` } };
+      wsOther.pageSetup.printArea = `A1:D${otherTotRow.number}`;
 
       const buffer = await wb.xlsx.writeBuffer();
       const blob = new Blob([buffer], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
@@ -1046,8 +1079,7 @@ function DFTCArrivalPreview({ file, onClose }) {
   }
 
   async function handleDownload() {
-    if (format === "IMG") await downloadImages();
-    else if (format === "PDF") await downloadPDF();
+    if (activeFormat === "PDF") await downloadPDF();
     else await downloadExcel();
   }
 
@@ -1057,14 +1089,10 @@ function DFTCArrivalPreview({ file, onClose }) {
   const dlLabel = isGenerating
     ? dlState === "generating-pdf"
       ? "Generating PDF…"
-      : dlState === "generating-excel"
-      ? "Generating Excel…"
-      : "Generating Images…"
-    : format === "PDF"
+      : "Generating Excel…"
+    : activeFormat === "PDF"
     ? "Download PDF"
-    : format === "Excel"
-    ? "Download Excel"
-    : "Download Images";
+    : "Download Excel";
 
   function renderPage(page, idx, totalPgs) {
     return (
@@ -1102,55 +1130,7 @@ function DFTCArrivalPreview({ file, onClose }) {
         </div>
       );
     }
-    if (format === "IMG") {
-      const totalImgPgs = imgPages.length; // strictly 4
-      return (
-        <div className="space-y-4">
-          <div className="flex items-center justify-between">
-            <button
-              onClick={() => setImgPage(Math.max(0, imgPage - 1))}
-              disabled={imgPage === 0}
-              className="p-1.5 rounded-lg border border-[var(--hw-neutral-200)] disabled:opacity-40 hover:bg-[var(--hw-neutral-50)] transition-colors"
-            >
-              <ChevronLeft className="w-4 h-4 text-[var(--hw-neutral-800)]" />
-            </button>
-            <div className="text-center">
-              <span className="text-[13px] font-medium text-[var(--hw-neutral-900)]">Image {imgPage + 1} of {totalImgPgs}</span>
-              <div className="flex gap-1.5 justify-center mt-1">
-                {Array.from({ length: totalImgPgs }, (_, i) => (
-                  <button key={i} onClick={() => setImgPage(i)} className={`w-2.5 h-2.5 rounded-full transition-colors ${i === imgPage ? "bg-[var(--hw-neutral-800)]" : "bg-[var(--hw-neutral-300)]"}`} />
-                ))}
-              </div>
-            </div>
-            <button
-              onClick={() => setImgPage(Math.min(totalImgPgs - 1, imgPage + 1))}
-              disabled={imgPage === totalImgPgs - 1}
-              className="p-1.5 rounded-lg border border-[var(--hw-neutral-200)] disabled:opacity-40 hover:bg-[var(--hw-neutral-50)] transition-colors"
-            >
-              <ChevronRight className="w-4 h-4 text-[var(--hw-neutral-800)]" />
-            </button>
-          </div>
-
-          <DFTCPreviewZoomContainer label={`Image ${imgPage + 1} of ${totalImgPgs}`}>
-            {renderPage(imgPages[imgPage], imgPage, totalImgPgs)}
-          </DFTCPreviewZoomContainer>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div className="p-3.5 bg-white border border-[var(--hw-neutral-200)] rounded-xl">
-              <p className="text-[11px] font-semibold text-[var(--hw-neutral-600)] uppercase tracking-wide mb-1">Encoded by</p>
-              <p className="text-[13px] font-bold text-[var(--hw-neutral-900)]">{personnel.encodedBy}</p>
-              <p className="text-[12px] text-[var(--hw-neutral-700)]">{personnel.encodedByRole}</p>
-            </div>
-            <div className="p-3.5 bg-white border border-[var(--hw-neutral-200)] rounded-xl">
-              <p className="text-[11px] font-semibold text-[var(--hw-neutral-600)] uppercase tracking-wide mb-1">Reviewed by</p>
-              <p className="text-[13px] font-bold text-[var(--hw-neutral-900)]">{personnel.reviewedBy || personnel.preparedBy}</p>
-              <p className="text-[12px] text-[var(--hw-neutral-700)]">{personnel.reviewedByRole || personnel.preparedByRole}</p>
-            </div>
-          </div>
-        </div>
-      );
-    }
-    if (format === "PDF") {
+    if (activeFormat === "PDF") {
       const isPortrait = orientation === "portrait";
       return (
         <DFTCPreviewZoomContainer label={`Arrival Volume PDF (Long ${isPortrait ? "Portrait" : "Landscape"})`}>
@@ -1181,10 +1161,99 @@ function DFTCArrivalPreview({ file, onClose }) {
             <span className="text-[12px] text-[var(--hw-neutral-800)] truncate">VOLUME (KG) OF COMMODITIES DROPPED AT DFTC</span>
           </div>
           <div className="bg-white">
-            {pdfPages.map((page, idx) => renderPage(page, idx, totalPdfPages))}
+            {excelSheet === "OVERALL TOTAL" ? (
+              pdfPages.map((page, idx) => renderPage(page, idx, totalPdfPages))
+            ) : excelSheet === "FARM SOURCE" ? (
+              <div style={{ padding: "16px 20px", maxWidth: "1020px", margin: "0 auto", fontFamily: "Tahoma, Arial, sans-serif" }}>
+                <table style={{ width: "100%", borderCollapse: "collapse", tableLayout: "fixed", fontSize: 12 }}>
+                  <colgroup>
+                    <col style={{ width: "8%" }} />
+                    <col style={{ width: "62%" }} />
+                    <col style={{ width: "30%" }} />
+                  </colgroup>
+                  <thead>
+                    <tr>
+                      <th style={{ border: "1px solid #000", padding: "5px 6px", background: FARM_BG }}>No.</th>
+                      <th style={{ border: "1px solid #000", padding: "5px 6px", background: FARM_BG, textAlign: "left" }}>Commodity</th>
+                      <th style={{ border: "1px solid #000", padding: "5px 6px", background: FARM_BG }}>Volume (kg)</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {rows.map((r, i) => (
+                      <tr key={`farm-${r.commodity_name}-${r.variety}-${i}`}>
+                        <td style={{ border: "1px solid #000", padding: "4px 6px", textAlign: "center" }}>{i + 1}</td>
+                        <td style={{ border: "1px solid #000", padding: "4px 6px" }}>
+                          <strong>{r.commodity_name || "—"}</strong>
+                          {r.variety && r.variety !== "Regular" ? ` (${r.variety})` : ""}
+                        </td>
+                        <td style={{ border: "1px solid #000", padding: "4px 6px", textAlign: "right" }}>{numStr(r.farm_source_volume_kg)}</td>
+                      </tr>
+                    ))}
+                    <tr>
+                      <td style={{ border: "1px solid #000", padding: "4px 6px" }}></td>
+                      <td style={{ border: "1px solid #000", padding: "4px 6px", fontWeight: "bold" }}>TOTAL</td>
+                      <td style={{ border: "1px solid #000", padding: "4px 6px", textAlign: "right", fontWeight: "bold", background: FARM_BG }}>{numStr(totalFarmVolume)}</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            ) : (
+              <div style={{ padding: "16px 20px", maxWidth: "1020px", margin: "0 auto", fontFamily: "Tahoma, Arial, sans-serif" }}>
+                <table style={{ width: "100%", borderCollapse: "collapse", tableLayout: "fixed", fontSize: 12 }}>
+                  <colgroup>
+                    <col style={{ width: "7%" }} />
+                    <col style={{ width: "41%" }} />
+                    <col style={{ width: "22%" }} />
+                    <col style={{ width: "30%" }} />
+                  </colgroup>
+                  <thead>
+                    <tr>
+                      <th style={{ border: "1px solid #000", padding: "5px 6px", background: OTHER_BG }}>No.</th>
+                      <th style={{ border: "1px solid #000", padding: "5px 6px", background: OTHER_BG, textAlign: "left" }}>Commodity</th>
+                      <th style={{ border: "1px solid #000", padding: "5px 6px", background: OTHER_BG }}>Volume (kg)</th>
+                      <th style={{ border: "1px solid #000", padding: "5px 6px", background: OTHER_BG, textAlign: "left" }}>Source</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {rows.map((r, i) => (
+                      <tr key={`other-${r.commodity_name}-${r.variety}-${i}`}>
+                        <td style={{ border: "1px solid #000", padding: "4px 6px", textAlign: "center" }}>{i + 1}</td>
+                        <td style={{ border: "1px solid #000", padding: "4px 6px" }}>
+                          <strong>{r.commodity_name || "—"}</strong>
+                          {r.variety && r.variety !== "Regular" ? ` (${r.variety})` : ""}
+                        </td>
+                        <td style={{ border: "1px solid #000", padding: "4px 6px", textAlign: "right" }}>{numStr(r.other_source_volume_kg)}</td>
+                        <td style={{ border: "1px solid #000", padding: "4px 6px", textAlign: "left", whiteSpace: "normal", wordBreak: "break-word" }}>
+                          {formatRowOtherSource(r)}
+                        </td>
+                      </tr>
+                    ))}
+                    <tr>
+                      <td style={{ border: "1px solid #000", padding: "4px 6px" }}></td>
+                      <td style={{ border: "1px solid #000", padding: "4px 6px", fontWeight: "bold" }}>TOTAL</td>
+                      <td style={{ border: "1px solid #000", padding: "4px 6px", textAlign: "right", fontWeight: "bold", background: OTHER_BG }}>{numStr(totalOtherVolume)}</td>
+                      <td style={{ border: "1px solid #000", padding: "4px 6px" }}></td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            )}
           </div>
-          <div className="bg-[#f3f3f3] border-t border-[var(--hw-neutral-300)] px-3 py-1.5 flex items-center gap-1">
-            <div className="px-3 py-0.5 bg-white border border-b-0 border-[var(--hw-neutral-300)] rounded-t text-[12px] font-medium text-[#217346] -mb-1.5">OVERALL TOTAL</div>
+          <div className="bg-[#f3f3f3] border-t border-[var(--hw-neutral-300)] px-3 py-1.5 flex items-center gap-1 overflow-x-auto">
+            {["OVERALL TOTAL", "FARM SOURCE", "OTHER SOURCES"].map((tabName) => (
+              <button
+                key={tabName}
+                type="button"
+                onClick={() => setExcelSheet(tabName)}
+                className={`px-3 py-0.5 border border-b-0 border-[var(--hw-neutral-300)] rounded-t text-[12px] font-medium whitespace-nowrap cursor-pointer -mb-1.5 ${
+                  excelSheet === tabName
+                    ? "bg-white text-[#217346]"
+                    : "bg-[#e7e7e7] text-[var(--hw-neutral-700)] hover:bg-[#efefef]"
+                }`}
+              >
+                {tabName}
+              </button>
+            ))}
           </div>
         </div>
       </DFTCPreviewZoomContainer>
@@ -1195,9 +1264,6 @@ function DFTCArrivalPreview({ file, onClose }) {
     countPopulatedArrivalRows(rows),
     Number(file.records) || 0
   );
-
-  const activeHiddenPages = format === "IMG" ? imgPages : pdfPages;
-  const activeHiddenTotal = format === "IMG" ? imgPages.length : totalPdfPages;
 
   return (
     <DFTCReportShell
@@ -1213,8 +1279,9 @@ function DFTCArrivalPreview({ file, onClose }) {
         ["Encoded By", personnel.encodedBy || submission?.submitted_by_name || "—"],
         ["Reviewed By", personnel.reviewedBy || personnel.preparedBy || "—"]
       ]}
-      format={format}
-      onFormatChange={setFormat}
+      formats={ARRIVAL_FORMATS}
+      format={activeFormat}
+      onFormatChange={(nextFmt) => setFormat(ARRIVAL_FORMATS.includes(nextFmt) ? nextFmt : "PDF")}
       orientation={orientation}
       onOrientationChange={setOrientation}
       showOrientation={true}
@@ -1224,16 +1291,16 @@ function DFTCArrivalPreview({ file, onClose }) {
       onDownload={handleDownload}
       isGenerating={isGenerating}
       isError={isError}
-      errorLabel={errorFormat === "PDF" ? "PDF" : errorFormat === "EXCEL" ? "Excel" : "Image"}
+      errorLabel={errorFormat === "PDF" ? "PDF" : "Excel"}
       onRetryDownload={() => setDlState("idle")}
       renderHiddenPages={() =>
-        activeHiddenPages.map((page, idx) => (
+        pdfPages.map((page, idx) => (
           <div
             key={idx}
             ref={(el) => { pageRefs.current[idx] = el; }}
             style={{ width: isPortrait ? 760 : 1020 }}
           >
-            {renderPage(page, idx, activeHiddenTotal)}
+            {renderPage(page, idx, totalPdfPages)}
           </div>
         ))
       }
@@ -1243,6 +1310,14 @@ function DFTCArrivalPreview({ file, onClose }) {
   );
 }
 
-// arrivalRowIsPopulated / countPopulatedArrivalRows / numStr are exported for
-// the regression test in src/test/dftcArrivalReportRows.test.js.
-export { DFTCArrivalPreview, arrivalRowIsPopulated, countPopulatedArrivalRows, numStr, pctStr };
+// arrivalRowIsPopulated / countPopulatedArrivalRows / numStr / formatRowOtherSource / paginateArrivalRows are exported for regression tests.
+export {
+  DFTCArrivalPreview,
+  ARRIVAL_FORMATS,
+  arrivalRowIsPopulated,
+  countPopulatedArrivalRows,
+  formatRowOtherSource,
+  paginateArrivalRows,
+  numStr,
+  pctStr,
+};

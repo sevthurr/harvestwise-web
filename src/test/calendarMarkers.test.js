@@ -13,6 +13,9 @@ import {
   firstWeekday,
   monthKey,
   hasAnyMarker,
+  addOpportunityMarkers,
+  plantingAdvisoriesForMonth,
+  firstFourteenWeatherForecasts,
 } from "../app/farmer/utils/calendarMarkers.js";
 
 const YEAR = 2026;
@@ -31,6 +34,29 @@ describe("forecastMarkerType", () => {
   });
   it("defaults to sun", () => {
     expect(forecastMarkerType({ rainfall_mm: 0, rain_probability_pct: 5 })).toBe("sun");
+  });
+});
+
+describe("firstFourteenWeatherForecasts", () => {
+  it("uses at most 14 unique API forecast dates in chronological order", () => {
+    const dailyForecasts = Array.from({ length: 15 }, (_, index) => {
+      const day = String(index + 1).padStart(2, "0");
+      return { date: `2026-12-${day}`, marker: index };
+    });
+
+    const forecasts = firstFourteenWeatherForecasts({
+      daily_forecasts: [
+        dailyForecasts[14],
+        dailyForecasts[0],
+        ...dailyForecasts.slice(1, 14),
+        dailyForecasts[0],
+        { date: "not-a-date" },
+      ],
+    });
+
+    expect(forecasts).toHaveLength(14);
+    expect(forecasts[0].date).toBe("2026-12-01");
+    expect(forecasts[13].date).toBe("2026-12-14");
   });
 });
 
@@ -134,6 +160,55 @@ describe("buildCalendarMarkers", () => {
         YEAR, MONTH,
       ),
     ).not.toThrow();
+  });
+});
+
+describe("date-specific planting recommendations", () => {
+  const opportunity = (overrides = {}) => ({
+    id: "opp-1",
+    commodity_id: "COM-0001",
+    commodity_name: "Ampalaya",
+    commodity_variety: "Galaxy",
+    candidate_date: "2026-10-12",
+    candidate_event: "transplanting",
+    maturity_basis: "DAT",
+    harvest_window_start: "2026-11-29",
+    harvest_window_end: "2026-12-03",
+    total_risk_score: 1,
+    status: "evaluated",
+    advisory_category: "Recommended",
+    is_top10: true,
+    ...overrides,
+  });
+
+  it("adds every advisory classification from the selected month", () => {
+    const markers = addOpportunityMarkers(
+      {},
+      [
+        opportunity(),
+        opportunity({ id: "caution", advisory_category: "Proceed with Caution" }),
+        opportunity({ id: "other-month", candidate_date: "2026-11-12" }),
+      ],
+      YEAR,
+      MONTH,
+    );
+
+    expect(markers[12].advisories).toHaveLength(2);
+    expect(markers[12].advisories[0]).toMatchObject({
+      commodity_id: "COM-0001",
+      candidate_event: "transplanting",
+    });
+    expect(markers[11]).toBeUndefined();
+  });
+
+  it("keeps every eligible planting date for a crop", () => {
+    const items = [
+      opportunity(),
+      opportunity({ id: "opp-2", candidate_date: "2026-10-18" }),
+    ];
+
+    expect(plantingAdvisoriesForMonth(items, YEAR, MONTH)).toHaveLength(2);
+    expect(hasAnyMarker(addOpportunityMarkers({}, items, YEAR, MONTH)[12])).toBe(true);
   });
 });
 

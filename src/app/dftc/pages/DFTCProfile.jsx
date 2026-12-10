@@ -103,11 +103,6 @@ function DFTCProfile() {
               <span className="text-[15px] text-black truncate">{email}</span>
             </div>
           </div>
-
-          <div className="col-span-2 space-y-0.5">
-            <p className="text-[12px] font-semibold text-black uppercase tracking-wide">Role</p>
-            <p className="text-[15px] text-black">{roleName}</p>
-          </div>
         </div>
       </Card>
 

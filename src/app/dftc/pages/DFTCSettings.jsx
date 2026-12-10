@@ -230,16 +230,6 @@ const AccountTab = ({ showToast, onRemovalRequest, removalStatus, removalBlocked
             )}
           </div>
           <div>
-            <FieldLabel htmlFor="ac-role">Role</FieldLabel>
-            <input
-              id="ac-role"
-              type="text"
-              value={user?.role?.role_name || user?.role || "DFTC"}
-              readOnly
-              className={`${inputCls} bg-[var(--hw-neutral-100)] opacity-70 cursor-not-allowed`}
-            />
-          </div>
-          <div>
             <FieldLabel htmlFor="ac-pos">Position</FieldLabel>
             <input
               id="ac-pos"

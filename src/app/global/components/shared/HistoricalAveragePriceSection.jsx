@@ -80,6 +80,33 @@ function formatMonthlyTooltip(startStr) {
   return d.toLocaleDateString("en-US", { month: "long", year: "numeric" });
 }
 
+function getManilaCurrentYear() {
+  try {
+    return Number(
+      new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Manila", year: "numeric" }).format(
+        new Date()
+      )
+    );
+  } catch {
+    return new Date().getFullYear();
+  }
+}
+
+function formatAnnualTick(startStr) {
+  const d = parseDateOnly(startStr);
+  return d ? String(d.getFullYear()) : String(startStr || "").slice(0, 4);
+}
+
+function isIncompleteCalendarYear(startStr) {
+  const d = parseDateOnly(startStr);
+  return Boolean(d && d.getFullYear() === getManilaCurrentYear());
+}
+
+function formatAnnualTooltip(startStr) {
+  const yr = formatAnnualTick(startStr);
+  return isIncompleteCalendarYear(startStr) ? `${yr} (YTD)` : yr;
+}
+
 function CustomTooltip({
   active,
   payload,
@@ -101,7 +128,9 @@ function CustomTooltip({
   const periodLabel =
     frequency === "weekly"
       ? formatWeeklyLabel(point.period_start, point.period_end, true)
-      : formatMonthlyTooltip(point.period_start);
+      : frequency === "annual"
+        ? formatAnnualTooltip(point.period_start)
+        : formatMonthlyTooltip(point.period_start);
 
   return (
     <div className="bg-white border border-[var(--hw-neutral-200)] rounded-xl shadow-lg p-3 min-w-[210px] z-50 pointer-events-none space-y-1.5">
@@ -131,6 +160,11 @@ function CustomTooltip({
             </span>
           </div>
         )}
+        {frequency === "annual" && point.isYtd && (
+          <div className="text-[10px] text-neutral-600 pt-0.5">
+            Year-to-date (incomplete calendar year)
+          </div>
+        )}
       </div>
     </div>
   );
@@ -153,9 +187,16 @@ export function HistoricalAveragePriceSection({
   plantingWindowLabel = null,
   cropStage = null,
   plantingSeason = null,
+  allowAnnual = false,
 }) {
   const { t } = useLanguage();
   const [frequency, setFrequency] = useState("weekly");
+
+  useEffect(() => {
+    if (!allowAnnual && frequency === "annual") {
+      setFrequency("weekly");
+    }
+  }, [allowAnnual, frequency]);
 
   const { data: apiResponse, isLoading, isError } = useQuery({
     queryKey: ["prices", "historicalAvg", commodityId, priceTypeKey, frequency, variety],
@@ -180,11 +221,14 @@ export function HistoricalAveragePriceSection({
       const tickLabel =
         frequency === "weekly"
           ? formatWeeklyTick(r.period_start, r.period_end)
-          : formatMonthlyLabel(r.period_start);
+          : frequency === "annual"
+            ? formatAnnualTick(r.period_start)
+            : formatMonthlyLabel(r.period_start);
       return {
         ...r,
         index: idx,
         tickLabel,
+        isYtd: frequency === "annual" && isIncompleteCalendarYear(r.period_start),
       };
     });
   }, [rawRecords, frequency]);
@@ -196,6 +240,7 @@ export function HistoricalAveragePriceSection({
   const hasData = !isQueryBusy && !isError && validDataPoints.length > 0;
   const isEmpty = !isQueryBusy && !isError && validDataPoints.length === 0;
   const isSinglePoint = hasData && validDataPoints.length === 1;
+  const isSparseAnnual = hasData && frequency === "annual" && validDataPoints.length <= 2;
 
   // Determine dynamic Y-domain matching ForecastPriceTrendChart padding
   const yDomain = useMemo(() => {
@@ -220,14 +265,22 @@ export function HistoricalAveragePriceSection({
   const frequencyLabel = t("farmer.factors.price.historical_avg_frequency", {}, "Frequency");
   const weeklyOptionLabel = t("farmer.factors.price.historical_avg_weekly", {}, "Weekly");
   const monthlyOptionLabel = t("farmer.factors.price.historical_avg_monthly", {}, "Monthly");
+  const annualOptionLabel = t("farmer.factors.price.historical_avg_annual", {}, "Annual");
   const priceLabel = t("farmer.factors.price.historical_avg_tooltip_price", {}, "Average price");
   const observationsLabel = t("farmer.factors.price.historical_avg_tooltip_observations", {}, "Recorded observations");
 
-  const genericExplanation = t(
-    "farmer.factors.price.historical_avg_explanation",
-    {},
-    "This chart shows weekly or monthly average recorded prices during past seasons to provide context for your crop timeline."
-  );
+  const genericExplanation =
+    frequency === "annual"
+      ? t(
+          "farmer.factors.price.historical_avg_explanation_annual",
+          {},
+          "This chart shows annual average recorded prices across calendar years (with YTD indicating the current in-progress year) to provide long-term context."
+        )
+      : t(
+          "farmer.factors.price.historical_avg_explanation",
+          {},
+          "This chart shows weekly or monthly average recorded prices during past seasons to provide context for your crop timeline."
+        );
 
   const emptyMessage = t(
     "farmer.factors.price.historical_avg_empty",
@@ -436,7 +489,9 @@ export function HistoricalAveragePriceSection({
     const periodStr =
       frequency === "weekly"
         ? formatWeeklyLabel(latest.period_start, latest.period_end, true)
-        : formatMonthlyTooltip(latest.period_start);
+        : frequency === "annual"
+          ? formatAnnualTooltip(latest.period_start)
+          : formatMonthlyTooltip(latest.period_start);
     return t(
       "farmer.factors.price.historical_avg_dynamic",
       { period: periodStr, price: latest.average_price.toFixed(2) },
@@ -625,10 +680,12 @@ export function HistoricalAveragePriceSection({
             <select
               value={frequency}
               onChange={(e) => setFrequency(e.target.value)}
+              aria-label={frequencyLabel}
               className="h-8 pl-3 pr-8 text-[12px] font-semibold text-black bg-[var(--hw-neutral-50)] hover:bg-white border border-[var(--hw-neutral-200)] rounded-lg focus:outline-none focus:ring-1 focus:ring-blue-600 cursor-pointer transition-colors appearance-none"
             >
               <option value="weekly">{weeklyOptionLabel}</option>
               <option value="monthly">{monthlyOptionLabel}</option>
+              {allowAnnual && <option value="annual">{annualOptionLabel}</option>}
             </select>
             <ChevronDown className="absolute right-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-black pointer-events-none" />
           </div>
@@ -701,6 +758,7 @@ export function HistoricalAveragePriceSection({
                     dy={6}
                     minTickGap={16}
                     interval="preserveStartEnd"
+                    padding={isSparseAnnual ? { left: 48, right: 48 } : undefined}
                   />
                   <YAxis
                     domain={yDomain}
@@ -723,7 +781,7 @@ export function HistoricalAveragePriceSection({
                       />
                     }
                   />
-                  {chartData.length > 0 && (
+                  {chartData.length > 0 && !(frequency === "annual" && chartData.length <= 2) && (
                     <Brush
                       dataKey="tickLabel"
                       startIndex={range.start}
@@ -769,7 +827,7 @@ export function HistoricalAveragePriceSection({
                     stroke={HISTORICAL_AVG_COLOR}
                     strokeWidth={2.5}
                     dot={{
-                      r: isSinglePoint ? 6 : 3.5,
+                      r: isSinglePoint || isSparseAnnual ? 6 : 3.5,
                       fill: HISTORICAL_AVG_DOT_FILL,
                       stroke: HISTORICAL_AVG_DOT_STROKE,
                       strokeWidth: 2,

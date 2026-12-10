@@ -339,23 +339,13 @@ function DFTCHistory() {
           ? "Failed"
           : "Saved";
 
-        let storedPersonnel = null;
-        try {
-          if (item.reporting_date) {
-            storedPersonnel = JSON.parse(localStorage.getItem(`dftc_report_personnel_${item.reporting_date}`));
-          }
-        } catch {}
-
-        const submitterFullName = (isManual && storedPersonnel?.reviewedBy)
-          ? storedPersonnel.reviewedBy
-          : (item.submitted_by_name ||
+        const submitterFullName = item.saved_by ||
+          (item.submitted_by_name ||
              item.submitter_name ||
              (item.user ? `${item.user.first_name || ""} ${item.user.last_name || ""}`.trim() : null) ||
              "DFTC Personnel");
 
-        const encoderFullName = (isManual && storedPersonnel?.encodedBy)
-          ? storedPersonnel.encodedBy
-          : (item.encoded_by || item.encoded_by_name || "MARIA S. SANTOS");
+        const encoderFullName = item.encoded_by || item.encoded_by_name || null;
 
         return {
           datasetId: item.id,
