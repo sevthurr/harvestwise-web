@@ -264,7 +264,7 @@ function RegisterPage() {
         await authApi.requestPhoneOtp(contactCheck.normalized);
         setPhoneOtpStep("verify");
       } catch (err) {
-        setPhoneOtpError(err?.message || "Could not send the verification code. Try again.");
+        setPhoneOtpError(err?.message || t("auth.phone_otp_send_error", {}, "Could not send the verification code. Try again."));
       } finally {
         setPhoneOtpSending(false);
       }
@@ -297,7 +297,7 @@ function RegisterPage() {
   const handleVerifyPhoneOtp = async () => {
     const contactCheck = validateContact(form.contact.trim());
     if (!phoneOtpCode.trim()) {
-      setPhoneOtpError("Enter the verification code.");
+      setPhoneOtpError(t("auth.phone_otp_code_required", {}, "Enter the verification code."));
       return;
     }
     setPhoneOtpSending(true);
@@ -308,7 +308,7 @@ function RegisterPage() {
       setPhoneOtpStep(null);
       await doRegister();
     } catch (err) {
-      setPhoneOtpError(err?.message || "Invalid or expired code. Try again.");
+      setPhoneOtpError(err?.message || t("auth.phone_otp_invalid", {}, "Invalid or expired code. Try again."));
     } finally {
       setPhoneOtpSending(false);
     }
@@ -824,13 +824,17 @@ function RegisterPage() {
       {phoneOtpStep === "verify" && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 px-4">
           <div className="w-full max-w-sm bg-white rounded-2xl p-6 space-y-4">
-            <h2 className="text-[18px] font-bold text-[var(--hw-neutral-900)]">Verify your phone</h2>
-            <p className="text-[13px] text-[var(--hw-neutral-600)]">Enter the code sent to {form.contact.trim()}.</p>
+            <h2 className="text-[18px] font-bold text-[var(--hw-neutral-900)]">
+              {t("auth.phone_otp_title", {}, "Verify your phone")}
+            </h2>
+            <p className="text-[13px] text-[var(--hw-neutral-600)]">
+              {t("auth.phone_otp_instruction", { phone: form.contact.trim() }, "Enter the code sent to {phone}.")}
+            </p>
             <input
               type="text"
               value={phoneOtpCode}
               onChange={(e) => setPhoneOtpCode(e.target.value)}
-              placeholder="Verification code"
+              placeholder={t("auth.phone_otp_placeholder", {}, "Verification code")}
               className={inputCls}
             />
             {phoneOtpError && <p className="text-[12px] text-red-600">{phoneOtpError}</p>}
@@ -840,7 +844,7 @@ function RegisterPage() {
                 onClick={() => { setPhoneOtpStep(null); setPhoneOtpCode(""); }}
                 className="h-10 px-3.5 text-[13px] font-medium border border-[var(--hw-neutral-200)] rounded-xl"
               >
-                Cancel
+                {t("auth.phone_otp_cancel", {}, "Cancel")}
               </button>
               <button
                 type="button"
@@ -848,7 +852,9 @@ function RegisterPage() {
                 disabled={phoneOtpSending}
                 className="h-10 px-3.5 text-[13px] font-medium text-white bg-[var(--hw-green-700)] rounded-xl disabled:opacity-60"
               >
-                {phoneOtpSending ? "Verifying…" : "Verify"}
+                {phoneOtpSending
+                  ? t("auth.phone_otp_verifying", {}, "Verifying…")
+                  : t("auth.phone_otp_verify", {}, "Verify")}
               </button>
             </div>
           </div>
