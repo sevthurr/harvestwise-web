@@ -103,6 +103,10 @@ export function verifyTotpLogin(mfaToken, code) {
   });
 }
 
+export function verifyNewDeviceOtp(mfaToken, code) {
+  return apiPost("/auth/new-device/verify", { mfa_token: mfaToken, code });
+}
+
 export function disableTotp(password, code) {
   return apiPost("/auth/totp/disable", {
     password,
