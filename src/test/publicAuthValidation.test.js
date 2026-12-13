@@ -174,6 +174,17 @@ describe("Public Auth - Translations & Style Standards", () => {
     expect(t("auth.register_title", {}, "tl")).toBe("Gumawa ng farmer account");
   });
 
+  it("localizes the phone registration OTP prompt in every supported language", () => {
+    expect(t("auth.phone_otp_title", {}, "en")).toBe("Verify your phone");
+    expect(t("auth.phone_otp_title", {}, "ceb")).toBe("I-verify ang imong phone");
+    expect(t("auth.phone_otp_title", {}, "tl")).toBe("I-verify ang iyong phone");
+    expect(t("auth.phone_otp_instruction", { phone: "09171234567" }, "en")).toBe(
+      "Enter the code sent to 09171234567."
+    );
+    expect(t("auth.phone_otp_instruction", { phone: "09171234567" }, "ceb")).toContain("09171234567");
+    expect(t("auth.phone_otp_instruction", { phone: "09171234567" }, "tl")).toContain("09171234567");
+  });
+
   it("translates Registration prompt without repeating 'account'", () => {
     expect(t("auth.no_farmer_account", {}, "en")).toBe("Don't have a Farmer account?");
     expect(t("auth.create_one", {}, "en")).toBe("Create one");

@@ -20,7 +20,7 @@ import { validateContact } from "./authValidation";
 const SCALE = 0.85;
 const LOGO_W = Math.round(494 * SCALE);
 const LOGO_H = Math.round(361 * SCALE);
-const OTP_LENGTH_BY_FACTOR = { email_otp: 6, totp: 6 };
+const OTP_LENGTH_BY_FACTOR = { email_otp: 6, totp: 6, sms_new_device: 6 };
 const getOtpLength = (factor) => OTP_LENGTH_BY_FACTOR[factor] ?? 6;
 
 function LogoMark() {
@@ -128,7 +128,9 @@ function LoginPage() {
     setMfaLoading(true);
     try {
       const res =
-        mfaFactor === "email_otp"
+        mfaFactor === "sms_new_device"
+          ? await authApi.verifyNewDeviceOtp(mfaToken, code)
+          : mfaFactor === "email_otp"
           ? await authApi.verifyEmailOtp(mfaToken, code)
           : await authApi.verifyTotpLogin(mfaToken, code);
       const tokens = await parseResponse(res);
@@ -237,7 +239,9 @@ function LoginPage() {
               <div className="flex-1 h-px bg-[var(--hw-neutral-200)]" />
             </div>
             <p className="text-[14px] text-[var(--hw-neutral-600)] text-center">
-              {mfaFactor === "email_otp"
+              {mfaFactor === "sms_new_device"
+                ? "Enter the code sent to your mobile number."
+                : mfaFactor === "email_otp"
                 ? t("auth.enter_email_code", {}, "Enter the code sent to your email.")
                 : t("auth.enter_authenticator_code", {}, "Enter the code from your authenticator app.")}
             </p>
