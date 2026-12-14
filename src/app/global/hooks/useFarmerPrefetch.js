@@ -51,8 +51,10 @@ export function plantingOpportunitiesKey(evaluationDate = currentPlantingEvaluat
   return ["market", "planting-opportunities", evaluationDate];
 }
 
+// Read-only: the scheduler owns evaluation. The farmer page must never trigger
+// a refresh because that path writes the recommendation snapshot.
 export async function fetchPlantingOpportunities() {
-  const response = await apiPost("/market/planting-opportunities/evaluate", {});
+  const response = await apiGet("/market/planting-opportunities");
   if (!response.ok) {
     const error = new Error("Failed to load planting opportunities");
     error.status = response.status;
@@ -656,7 +658,7 @@ export async function prefetchFarmerOfflineData(queryClient) {
     prefetch(SUPPORTED_PRICES_KEY, fetchSupportedPricesList),
     prefetch(["dashboard", "prices"], fetchDashboardPrices),
     prefetch(["dashboard", "recommendations"], fetchDashboardRecommendations),
-    prefetch(monthlyRecommendationsKey(), fetchMonthlyRecommendations),
+    prefetch(monthlyRecommendationsKey(), () => fetchMonthlyRecommendations()),
     prefetch(FARMER_PROFILE_KEY, fetchFarmerProfile),
     prefetch(FARMER_COMMODITIES_KEY, fetchFarmerCommodities),
     prefetch(["farmer", "crops"], fetchCropPlans),
