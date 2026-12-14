@@ -16,8 +16,8 @@ vi.mock("../app/global/contexts/AuthContext", () => ({
 }));
 
 // Mock the API calls
-vi.mock("../app/global/api", () => ({
-  apiPost: vi.fn(() => {
+vi.mock("../app/global/api", () => {
+  const plantingOpportunitiesResponse = () => {
     const dateParts = new Intl.DateTimeFormat("en-US", {
       timeZone: "Asia/Manila",
       year: "numeric",
@@ -92,11 +92,20 @@ vi.mock("../app/global/api", () => ({
         total: items.length,
       }),
     });
-  }),
+  };
+
+  return {
+  apiPost: vi.fn(() => Promise.resolve({
+    ok: true,
+    json: () => Promise.resolve({}),
+  })),
   apiGet: vi.fn((url) => {
     const now = new Date();
     const ym = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
 
+    if (url.includes("/market/planting-opportunities")) {
+      return plantingOpportunitiesResponse();
+    }
     if (url.includes("/market/calendar")) {
       return Promise.resolve({
         ok: true,
@@ -204,7 +213,8 @@ vi.mock("../app/global/api", () => ({
     });
   }),
   parseResponse: vi.fn(async (res) => res.json()),
-}));
+  };
+});
 
 // Mock CropsContext
 vi.mock("../app/farmer/components/crops/CropsContext", () => ({
@@ -250,6 +260,19 @@ describe("Farmer Crop Calendar Page", () => {
     expect(
       screen.queryByText(/Updated today at 7:30 AM|Gi-update karon sa 7:30 AM/i)
     ).not.toBeInTheDocument();
+  });
+
+  it("reads the saved planting opportunities with GET and never triggers evaluation", async () => {
+    renderComponent();
+
+    await waitFor(() => {
+      expect(queryClient.getQueryState(plantingOpportunitiesKey())?.status).toBe("success");
+    });
+
+    expect(apiGet).toHaveBeenCalledWith("/market/planting-opportunities");
+    expect(
+      apiPost.mock.calls.filter(([url]) => String(url).includes("planting-opportunities")),
+    ).toHaveLength(0);
   });
 
   it("renders the calendar legend matching weather cards, events, and crop milestones", async () => {
@@ -358,7 +381,7 @@ describe("Farmer Crop Calendar Page", () => {
   });
 
   it("shows advisories only for the selected calendar date", async () => {
-    const original = apiPost.getMockImplementation();
+    const original = apiGet.getMockImplementation();
     const dateParts = new Intl.DateTimeFormat("en-US", {
       timeZone: "Asia/Manila",
       year: "numeric",
@@ -393,17 +416,20 @@ describe("Farmer Crop Calendar Page", () => {
         status: "evaluated",
       },
     ];
-    apiPost.mockImplementation(() => Promise.resolve({
-      ok: true,
-      json: () => Promise.resolve({
-        evaluation_date: today,
-        window_start: today,
-        window_end: otherDate,
-        status: "evaluated",
-        items,
-        total: items.length,
-      }),
-    }));
+    apiGet.mockImplementation((url) => {
+      if (!url.includes("/market/planting-opportunities")) return original(url);
+      return Promise.resolve({
+        ok: true,
+        json: () => Promise.resolve({
+          evaluation_date: today,
+          window_start: today,
+          window_end: otherDate,
+          status: "evaluated",
+          items,
+          total: items.length,
+        }),
+      });
+    });
 
     try {
       renderComponent();
@@ -428,7 +454,7 @@ describe("Farmer Crop Calendar Page", () => {
       expect(screen.queryByRole("heading", { name: /^(Planting Advisories for|Mga Tambag sa Pagtanom para sa)/i })).not.toBeInTheDocument();
       expect(screen.queryByLabelText(/Advisory classification/i)).not.toBeInTheDocument();
     } finally {
-      apiPost.mockImplementation(original);
+      apiGet.mockImplementation(original);
     }
   });
 
@@ -447,27 +473,30 @@ describe("Farmer Crop Calendar Page", () => {
   });
 
   it("does not render an empty message when no advisories match the classification filter", async () => {
-    const original = apiPost.getMockImplementation();
+    const original = apiGet.getMockImplementation();
     const evaluationDate = plantingOpportunitiesKey()[2];
-    apiPost.mockImplementationOnce(() => Promise.resolve({
-      ok: true,
-      json: () => Promise.resolve({
-        evaluation_date: evaluationDate,
-        window_start: evaluationDate,
-        window_end: evaluationDate,
-        status: "evaluated",
-        total: 1,
-        items: [{
-          id: "opp-recommended",
-          commodity_id: "COM-0004",
-          commodity_name: "Kamatis",
-          commodity_variety: "Diamante Big",
-          candidate_date: evaluationDate,
-          advisory_category: "Recommended",
+    apiGet.mockImplementation((url) => {
+      if (!url.includes("/market/planting-opportunities")) return original(url);
+      return Promise.resolve({
+        ok: true,
+        json: () => Promise.resolve({
+          evaluation_date: evaluationDate,
+          window_start: evaluationDate,
+          window_end: evaluationDate,
           status: "evaluated",
-        }],
-      }),
-    }));
+          total: 1,
+          items: [{
+            id: "opp-recommended",
+            commodity_id: "COM-0004",
+            commodity_name: "Kamatis",
+            commodity_variety: "Diamante Big",
+            candidate_date: evaluationDate,
+            advisory_category: "Recommended",
+            status: "evaluated",
+          }],
+        }),
+      });
+    });
 
     try {
       renderComponent();
@@ -480,7 +509,7 @@ describe("Farmer Crop Calendar Page", () => {
       expect(screen.queryByText(/No advisories match these filters/i)).not.toBeInTheDocument();
       expect(screen.getByLabelText(/Advisory classification|Klase sa tambag/i)).toBeInTheDocument();
     } finally {
-      apiPost.mockImplementation(original);
+      apiGet.mockImplementation(original);
     }
   });
 
@@ -604,34 +633,37 @@ describe("Farmer Crop Calendar Page", () => {
   });
 
   it("does not turn incomplete assessments into Recommended", async () => {
-    const original = apiPost.getMockImplementation();
-    apiPost.mockImplementation(() => Promise.resolve({
-      ok: true,
-      json: () => Promise.resolve({
-        evaluation_date: "2026-12-07",
-        window_start: "2026-12-07",
-        window_end: "2026-12-21",
-        status: "unavailable",
-        total: 1,
-        items: [{
-          id: "opp-incomplete",
-          commodity_id: "COM-0099",
-          commodity_name: "Ahos",
-          commodity_variety: "Native",
-          candidate_date: "2026-12-07",
-          advisory_category: null,
+    const original = apiGet.getMockImplementation();
+    apiGet.mockImplementation((url) => {
+      if (!url.includes("/market/planting-opportunities")) return original(url);
+      return Promise.resolve({
+        ok: true,
+        json: () => Promise.resolve({
+          evaluation_date: "2026-12-07",
+          window_start: "2026-12-07",
+          window_end: "2026-12-21",
           status: "unavailable",
-          total_weighted_score: null,
-          explanation: "Required factor evidence is unavailable.",
-          factor_evidence: {
-            price_outlook: { status: "unavailable", reason: "No price records." },
-            arrival_pressure: { status: "unavailable", reason: "No arrival records." },
-            historical_seasonal_production_level: { status: "unavailable", reason: "No production records." },
-            weather_risk: { status: "unavailable", reason: "No weather rules." },
-          },
-        }],
-      }),
-    }));
+          total: 1,
+          items: [{
+            id: "opp-incomplete",
+            commodity_id: "COM-0099",
+            commodity_name: "Ahos",
+            commodity_variety: "Native",
+            candidate_date: "2026-12-07",
+            advisory_category: null,
+            status: "unavailable",
+            total_weighted_score: null,
+            explanation: "Required factor evidence is unavailable.",
+            factor_evidence: {
+              price_outlook: { status: "unavailable", reason: "No price records." },
+              arrival_pressure: { status: "unavailable", reason: "No arrival records." },
+              historical_seasonal_production_level: { status: "unavailable", reason: "No production records." },
+              weather_risk: { status: "unavailable", reason: "No weather rules." },
+            },
+          }],
+        }),
+      });
+    });
 
     try {
       renderComponent();
@@ -644,7 +676,7 @@ describe("Farmer Crop Calendar Page", () => {
         .not.toBeInTheDocument();
       expect(screen.queryByText("Recommended", { selector: "span" })).not.toBeInTheDocument();
     } finally {
-      apiPost.mockImplementation(original);
+      apiGet.mockImplementation(original);
     }
   });
 

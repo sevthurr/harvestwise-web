@@ -35,5 +35,8 @@ describe("farmer offline fallback cache keys", () => {
 
     expect(client.getQueryData(["marketCalendar", "v2"])).toEqual([{ id: "EVENT-1" }]);
     expect(client.getQueryData(monthlyRecommendationsKey())).toEqual(recommendations);
+    expect(apiGet).toHaveBeenCalledWith(
+      `/market/monthly-recommendations?reference_month=${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, "0")}-01`,
+    );
   });
 });

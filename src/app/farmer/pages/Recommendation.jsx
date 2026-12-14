@@ -962,7 +962,8 @@ function RecommendationPage() {
   // Use normalized farmer crop plans
   const { crops: cropPlansData = [], loading: plansLoading } = useCrops();
 
-  // The server reassesses all active commodity-variety combinations on every refresh.
+  // Read the latest snapshot the scheduler persisted. The page never evaluates:
+  // that path writes the recommendation run and can contend with the scheduler.
   const evaluationDate = currentPlantingEvaluationDate();
   const {
     data: recommendationsData,
@@ -971,10 +972,9 @@ function RecommendationPage() {
   } = useQuery({
     queryKey: plantingOpportunitiesKey(evaluationDate),
     queryFn: fetchPlantingOpportunities,
-    staleTime: 1000 * 60 * 5,
-    refetchOnMount: refetchOnMountIfOnline("always"),
-    refetchOnWindowFocus: "always",
-    refetchInterval: 1000 * 60 * 30,
+    staleTime: 1000 * 60 * 30,
+    refetchOnMount: refetchOnMountIfOnline(true),
+    refetchOnWindowFocus: true,
   });
 
   const displayableRecommendations = useMemo(() => {
