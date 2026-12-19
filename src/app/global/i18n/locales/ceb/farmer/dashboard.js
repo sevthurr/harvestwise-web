@@ -13,6 +13,7 @@ export const dashboard = {
   estimate_income_notice: "Tansya ra kini. Puwedeng mausab ang aktuwal nga kita.",
   todays_prices: "Mga presyo karong adlawa",
   good_crops_title: "Maayong gulay nga itanom karong {month}",
+  crop_advisory_title: "Tambag sa mga tanom para sa {month}",
   my_preferred_crops_title: "Akong mga paboritong tanom",
   good_option_badge: "Maayong kapilian",
   good_variety_prefix: "Maayong klase: {variety}",

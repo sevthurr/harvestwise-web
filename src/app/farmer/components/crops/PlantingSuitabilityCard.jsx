@@ -1,14 +1,13 @@
 /**
- * PlantingSuitabilityCard — "Maayong gulay nga itanom" on the farmer dashboard.
+ * PlantingSuitabilityCard — monthly crop advisories on the farmer dashboard.
  *
- * Aligned with the Market Calendar: displays only crops with a "Recommended"
- * final advisory category. Clicking any recommended plant proceeds to the
- * detailed factors view (/farmer/market/factors).
+ * Aligned with the Crop Calendar: displays each crop's monthly advisory.
+ * Clicking a crop proceeds to the detailed factors view (/farmer/market/factors).
  */
 import { useEffect, useRef, useState, useMemo } from "react";
 import { useNavigate } from "react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { CheckCircle2, Sprout } from "lucide-react";
+import { AlertOctagon, AlertTriangle, CheckCircle2, Sprout } from "lucide-react";
 import { CommodityIllustration } from "../../../global/components/shared/CommodityIllustrations";
 import { useLanguage } from "../../../global/contexts/LanguageContext";
 import { SkeletonListRow } from "../shared/FarmerSkeletons";
@@ -20,18 +19,56 @@ import { refetchOnMountIfOnline } from "../../../global/lib/queryClient";
 import { sortWithPreferredFirst, isPreferredCrop } from "../../utils/cropPreferences";
 import { PreferredStar } from "../shared/PreferredStar";
 import { isHWCommodity } from "../../../global/data/commodities";
+import { toCamelCase } from "../../../global/utils/apiTransforms";
+import { ADVISORY_CODES, normalizeAdvisoryCode } from "../../utils/farmerCodes";
 import { recommendationSummary, localizeRecommendationExplanation } from "../../utils/plantingLabels";
 
-const DEFAULT_RECOMMENDED_PROFILES = {
-  "COM-0004": {
-    bestVariety: "Diamante Big",
-    plantWindow: (m) => `${m} 1–20`,
+const ADVISORY_CONFIG = {
+  [ADVISORY_CODES.RECOMMENDED]: {
+    Icon: CheckCircle2,
+    color: "text-[var(--hw-green-700)]",
+    labelKey: "farmer.advisory.labels.recommended",
+    fallback: "Recommended",
   },
-  "COM-0001": {
-    bestVariety: "Galaxy",
-    plantWindow: (m) => `${m} 1–15`,
+  [ADVISORY_CODES.PROCEED_WITH_CAUTION]: {
+    Icon: AlertTriangle,
+    color: "text-amber-600",
+    labelKey: "farmer.advisory.labels.proceed_with_caution",
+    fallback: "Proceed with Caution",
+  },
+  [ADVISORY_CODES.AVOID_FOR_NOW]: {
+    Icon: AlertOctagon,
+    color: "text-red-500",
+    labelKey: "farmer.advisory.labels.avoid_for_now",
+    fallback: "Avoid for Now",
   },
 };
+
+export function getAdvisoryConfig(advisory) {
+  return ADVISORY_CONFIG[advisory] || ADVISORY_CONFIG[ADVISORY_CODES.RECOMMENDED];
+}
+
+/** Normalize the full monthly advisory response used by the home card. */
+export function getDashboardAdvisories(rawRecommendations = []) {
+  const seen = new Set();
+  return rawRecommendations.reduce((result, raw) => {
+    const rec = { ...raw, ...toCamelCase(raw) };
+    const id = rec.commodityId || rec.commodity_id;
+    const name = rec.commodityName || rec.commodity_name || "Crop";
+    if (!id || seen.has(id) || (!isHWCommodity(name) && !isHWCommodity(id))) return result;
+    if (rec.isTop10 === false || rec.is_top10 === false) return result;
+
+    seen.add(id);
+    result.push({
+      ...rec,
+      id,
+      name,
+      advisory: normalizeAdvisoryCode(rec.advisoryCategory || rec.advisory) || ADVISORY_CODES.RECOMMENDED,
+      explanation: rec.explanation || "",
+    });
+    return result;
+  }, []);
+}
 
 /**
  * Normalizes snake_case crop payloads. Exported for test compatibility.
@@ -78,20 +115,7 @@ export default function PlantingSuitabilityCard({ preferredCropIds = [], preferr
   const queryClient = useQueryClient();
 
   const now = new Date();
-  const currentYear = now.getFullYear();
-  const currentMonthNum = now.getMonth() + 1;
-  const formattedRefMonth = `${currentYear}-${String(currentMonthNum).padStart(2, "0")}-01`;
-  const monthNames = [
-    "january", "february", "march", "april", "may", "june",
-    "july", "august", "september", "october", "november", "december"
-  ];
-  const rawMonthNames = [
-    "January", "February", "March", "April", "May", "June",
-    "July", "August", "September", "October", "November", "December"
-  ];
-  const currentMonthKey = monthNames[now.getMonth()];
-  const rawMonthName = rawMonthNames[now.getMonth()];
-  const localizedMonth = t(`farmer.calendar.months.${currentMonthKey}`, {}, rawMonthName);
+  const formattedRefMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-01`;
 
   const { data: recommendationsData, isLoading, isError, fetchStatus } = useQuery({
     queryKey: monthlyRecommendationsKey(formattedRefMonth),
@@ -115,70 +139,32 @@ export default function PlantingSuitabilityCard({ preferredCropIds = [], preferr
     }));
   }, [recommendationsData, queryClient, isError, fetchStatus]);
 
-  // Filter ONLY Recommended crops (matching Market Calendar, Top 10 commodities only)
   const recommendedCrops = useMemo(() => {
-    const list = rawRecommendations.filter((rec) => {
-      if (rec.advisory_category !== "Recommended") return false;
-      const cname = rec.commodity_name || rec.commodityName;
-      const cid = rec.commodity_id || rec.commodityId;
-      if (rec.is_top10 !== undefined && !rec.is_top10) return false;
-      if (rec.isTop10 !== undefined && !rec.isTop10) return false;
-      return isHWCommodity(cname) || isHWCommodity(cid);
-    });
-
-    const seen = new Set();
-    const result = [];
-
-    for (const rec of list) {
-      const cid = rec.commodity_id;
-      const cname = rec.commodity_name || rec.commodityId || "Crop";
-      if (!isHWCommodity(cname) && !isHWCommodity(cid)) continue;
-      if (seen.has(cname)) continue;
-      seen.add(cname);
-
-      const profile = DEFAULT_RECOMMENDED_PROFILES[cid] || {};
-      const startMonthIndex = rec.planting_window_start ? new Date(rec.planting_window_start).getMonth() : null;
-      const startMonthName = startMonthIndex != null ? monthNames[startMonthIndex] : null;
-      const startMonthLocalized = startMonthName ? t(`farmer.calendar.months.${startMonthName}`, {}, rawMonthNames[startMonthIndex]) : localizedMonth;
-      const startDay = rec.planting_window_start ? new Date(rec.planting_window_start).getDate() : 1;
-      const endDay = rec.planting_window_end ? new Date(rec.planting_window_end).getDate() : 20;
-
-      const plantWindowStr = rec.planting_window_start && rec.planting_window_end
-        ? `${startMonthLocalized} ${startDay}–${endDay}`
-        : profile.plantWindow
-        ? profile.plantWindow(localizedMonth)
-        : `${localizedMonth} 1–20`;
-
-      // Prefer the structured summary only when it actually localized; otherwise
-      // use the raw-English localizer, then the canned-phrase fallback.
+    const result = getDashboardAdvisories(rawRecommendations).map((rec) => {
       const summaryText = recommendationSummary(rec, t);
       const localizedExplanation = localizeRecommendationExplanation(rec, t);
-      const priceOutlookText =
-        (summaryText && summaryText !== rec.explanation ? summaryText : localizedExplanation) ||
-        (cid === "COM-0004" ? t("farmer.calendar.price_outlook_rise", {}, "Price may rise soon") : t("farmer.calendar.price_outlook_profit", {}, "Good estimated profit"));
-
-      result.push({
-        id: cid,
-        name: cname,
-        variety: rec.variety || profile.bestVariety || null,
-        priceOutlookText,
-        plantWindow: plantWindowStr,
-      });
-    }
+      return {
+        ...rec,
+        advisoryText: summaryText && summaryText !== rec.explanation
+          ? summaryText
+          : localizedExplanation || rec.explanation,
+      };
+    });
 
     const prefSource = preferredCrops && preferredCrops.length > 0 ? preferredCrops : preferredCropIds;
     return sortWithPreferredFirst(result, prefSource);
-  }, [rawRecommendations, localizedMonth, t, preferredCrops, preferredCropIds]);
+  }, [rawRecommendations, t, preferredCrops, preferredCropIds]);
 
   const [cropsListRef, cropsScrollable] = useOverflowHint(`${recommendedCrops.length}:${isLoading}`);
 
   const handleViewDetails = (crop) => {
+    const advisoryConfig = getAdvisoryConfig(crop.advisory);
     navigate("/farmer/market/factors", {
       state: {
         commodityId: crop.id,
         commodityName: crop.name,
         title: `${crop.name} — ${t("farmer.advisory.detailed_factors_title", {}, "Detailed Factors")}`,
-        subtitle: `${t("farmer.advisory.assessment_result_title", {}, "Assessment result")} · ${t("farmer.advisory.labels.recommended", {}, "Recommended")}`,
+        subtitle: `${t("farmer.advisory.assessment_result_title", {}, "Assessment result")} · ${t(advisoryConfig.labelKey, {}, advisoryConfig.fallback)}`,
         breadcrumbs: [
           { label: t("farmer.dashboard.title", {}, "Dashboard"), path: "/farmer" },
           { label: crop.name },
@@ -186,8 +172,8 @@ export default function PlantingSuitabilityCard({ preferredCropIds = [], preferr
         ],
         backPath: "/farmer",
         backLabel: t("farmer.dashboard.title", {}, "Dashboard"),
-        advisoryCode: "REC",
-        advisoryLabel: t("farmer.advisory.labels.recommended", {}, "Recommended"),
+        advisoryCode: crop.advisory,
+        advisoryLabel: t(advisoryConfig.labelKey, {}, advisoryConfig.fallback),
       },
     });
   };
@@ -217,13 +203,17 @@ export default function PlantingSuitabilityCard({ preferredCropIds = [], preferr
               className="divide-y divide-[var(--hw-neutral-100)] flex-1 min-h-0 max-h-[240px] overflow-y-auto [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden"
             >
               {recommendedCrops.map((crop) => (
+                (() => {
+                  const advisoryConfig = getAdvisoryConfig(crop.advisory);
+                  const AdvisoryIcon = advisoryConfig.Icon;
+                  return (
                 <button
                   key={crop.id}
                   type="button"
                   onClick={() => handleViewDetails(crop)}
                   className="w-full flex items-center gap-3 px-4 py-2.5 h-[80px] hover:bg-[var(--hw-neutral-50)] transition-colors text-left"
                 >
-                  <span className="w-1 self-stretch rounded-full flex-shrink-0 bg-[var(--hw-green-500)]" />
+                  <span className={`w-1 self-stretch rounded-full flex-shrink-0 ${advisoryConfig.color.replace("text-", "bg-")}`} />
                   <CommodityIllustration
                     commodityId={crop.id}
                     commodityName={crop.name}
@@ -231,10 +221,10 @@ export default function PlantingSuitabilityCard({ preferredCropIds = [], preferr
                     className="w-9 h-9 flex-shrink-0"
                   />
                   <div className="flex-1 min-w-0">
-                    <div className="flex items-center gap-1.5 mb-0.5 text-[var(--hw-green-700)]">
-                      <CheckCircle2 className="w-3.5 h-3.5 flex-shrink-0" />
+                    <div className={`flex items-center gap-1.5 mb-0.5 ${advisoryConfig.color}`}>
+                      <AdvisoryIcon className="w-3.5 h-3.5 flex-shrink-0" />
                       <span className="text-[12px] font-semibold">
-                        {t("farmer.advisory.labels.recommended", {}, "Recommended")}
+                        {t(advisoryConfig.labelKey, {}, advisoryConfig.fallback)}
                       </span>
                     </div>
                     <div className="flex items-center gap-1.5 min-w-0">
@@ -246,13 +236,15 @@ export default function PlantingSuitabilityCard({ preferredCropIds = [], preferr
                       )}
                     </div>
                     <p className="text-[12px] text-[var(--hw-neutral-600)] truncate">
-                      {crop.priceOutlookText || (crop.plantWindow ? `${t("farmer.calendar.plant_prefix", { window: crop.plantWindow }, `Plant: ${crop.plantWindow}`)}` : "")}
+                      {crop.advisoryText || t("farmer.dashboard.no_advisory_details", {}, "No additional advisory details available.")}
                     </p>
                   </div>
                   <span className="flex-shrink-0 text-[12px] font-medium text-[var(--hw-green-700)] hover:opacity-70 whitespace-nowrap pt-0.5">
                     {t("farmer.dashboard.view_guide", {}, "View guide")}
                   </span>
                 </button>
+                  );
+                })()
               ))}
             </div>
           </div>
