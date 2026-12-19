@@ -8,14 +8,32 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, act } from '@testing-library/react';
 
-const { subscribeUpdateAvailable, applyUpdate } = vi.hoisted(() => ({
+const { subscribeUpdateAvailable, applyUpdate, state } = vi.hoisted(() => ({
   subscribeUpdateAvailable: vi.fn(),
   applyUpdate: vi.fn(),
+  state: {
+    user: { role: { role_name: 'Farmer' } },
+    langCode: 'ceb',
+    activeRole: 'farmer',
+    authLang: 'en',
+  },
 }));
 
 vi.mock('../app/global/lib/pwaUpdate', () => ({
   subscribeUpdateAvailable,
   applyUpdate,
+}));
+
+vi.mock('../app/global/contexts/AuthContext', () => ({
+  useAuth: () => ({ user: state.user }),
+}));
+
+vi.mock('../app/global/contexts/LanguageContext', () => ({
+  useLanguage: () => ({ langCode: state.langCode, activeRole: state.activeRole }),
+}));
+
+vi.mock('../app/auth/usePublicAuthLanguage', () => ({
+  usePublicAuthLanguage: () => ({ authLang: state.authLang }),
 }));
 
 import { PwaUpdatePrompt } from '../app/global/components/shared/PwaUpdatePrompt';
@@ -25,6 +43,10 @@ describe('PwaUpdatePrompt', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    state.user = { role: { role_name: 'Farmer' } };
+    state.langCode = 'ceb';
+    state.activeRole = 'farmer';
+    state.authLang = 'en';
     subscribeUpdateAvailable.mockImplementation((listener) => {
       signal = listener;
       return vi.fn();
@@ -69,4 +91,49 @@ describe('PwaUpdatePrompt', () => {
 
     expect(unsubscribe).toHaveBeenCalledTimes(1);
   });
+
+  it('uses the language selected on the login page on public pages', () => {
+    state.user = null;
+    state.langCode = 'en';
+    state.activeRole = null;
+    state.authLang = 'tl';
+
+    render(<PwaUpdatePrompt />);
+    act(() => signal(true));
+
+    expect(screen.getByText('May available na update sa app')).toBeInTheDocument();
+    expect(screen.getByText('Handa nang i-install ang bagong bersyon ng HarvestWise.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'I-update ngayon' })).toBeInTheDocument();
+  });
+
+  it('uses the farmer language for an authenticated farmer', () => {
+    state.user = { role: { role_name: 'Farmer' } };
+    state.langCode = 'tl';
+    state.activeRole = 'farmer';
+    state.authLang = 'en';
+
+    render(<PwaUpdatePrompt />);
+    act(() => signal(true));
+
+    expect(screen.getByText('May available na update sa app')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'I-update ngayon' })).toBeInTheDocument();
+  });
+
+  it.each(['dftc', 'admin', 'superadmin'])(
+    'forces English for the %s role even when the language context is Cebuano',
+    (role) => {
+      state.user = { role: { role_name: role } };
+      state.langCode = 'ceb';
+      state.activeRole = role;
+      state.authLang = 'ceb';
+
+      render(<PwaUpdatePrompt />);
+      act(() => signal(true));
+
+      expect(screen.getByText('App update available')).toBeInTheDocument();
+      expect(screen.getByText('A new version of HarvestWise is ready to install.')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Update now' })).toBeInTheDocument();
+      expect(screen.queryByText('Adunay bag-ong update sa app')).toBeNull();
+    },
+  );
 });

@@ -1,7 +1,10 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { RefreshCw } from "lucide-react";
 import { applyUpdate, subscribeUpdateAvailable } from "../../lib/pwaUpdate";
+import { useAuth } from "../../contexts/AuthContext";
 import { useLanguage } from "../../contexts/LanguageContext";
+import { usePublicAuthLanguage } from "../../../auth/usePublicAuthLanguage";
+import { t as translate } from "../../i18n";
 
 /**
  * Global "new version available" prompt.
@@ -18,8 +21,22 @@ import { useLanguage } from "../../contexts/LanguageContext";
  * gives every role the same way out.
  */
 export function PwaUpdatePrompt() {
-  const { t } = useLanguage();
+  const { user } = useAuth();
+  const { langCode, activeRole } = useLanguage();
+  const { authLang } = usePublicAuthLanguage();
   const [available, setAvailable] = useState(false);
+
+  const bannerLang = useMemo(() => {
+    if (!user) return authLang;
+    if (activeRole === "farmer") return langCode;
+    return "en";
+  }, [user, langCode, authLang, activeRole]);
+
+  const t = useCallback((key, params, fallback) => {
+    const res = translate(key, params, bannerLang);
+    if (res === key && fallback) return fallback;
+    return res;
+  }, [bannerLang]);
 
   useEffect(() => subscribeUpdateAvailable(setAvailable), []);
 

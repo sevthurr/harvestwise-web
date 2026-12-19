@@ -558,11 +558,11 @@ function DashboardPage() {
             </div>
           </section>
 
-          {/* ── 5. Good crops to plant ── */}
+          {/* ── 5. Monthly crop advisories ── */}
           <section className="flex flex-col min-h-0">
             <div className="flex items-center justify-between mb-3">
               <h2 className="text-[17px] font-semibold text-[var(--hw-neutral-900)]">
-                {t("farmer.dashboard.good_crops_title", { month: localizedMonth }, `Maayong gulay nga itanom karong ${localizedMonth}`)}
+                {t("farmer.dashboard.crop_advisory_title", { month: localizedMonth }, `Crop advisory for ${localizedMonth}`)}
               </h2>
               <button
                 onClick={() => navigate("/farmer/market")}

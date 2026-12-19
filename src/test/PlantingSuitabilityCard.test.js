@@ -11,7 +11,11 @@
  * ever renames a field.
  */
 import { describe, it, expect } from "vitest";
-import { normalizeCrop } from "../app/farmer/components/crops/PlantingSuitabilityCard.jsx";
+import {
+  getAdvisoryConfig,
+  getDashboardAdvisories,
+  normalizeCrop,
+} from "../app/farmer/components/crops/PlantingSuitabilityCard.jsx";
 
 // Shape captured from GET /api/v1/farmer/planting-suitability (v2).
 const API_CROP = {
@@ -70,5 +74,22 @@ describe("normalizeCrop", () => {
 
   it("tolerates a null crop", () => {
     expect(normalizeCrop(null)).toBeNull();
+  });
+});
+
+describe("dashboard monthly advisories", () => {
+  it("keeps every crop advisory category for the home card", () => {
+    const advisories = getDashboardAdvisories([
+      { commodity_id: "COM-0004", commodity_name: "Tomato", advisory_category: "Recommended" },
+      { commodity_id: "COM-0001", commodity_name: "Eggplant", advisory_category: "Proceed with Caution" },
+      { commodity_id: "COM-0003", commodity_name: "Carrots", advisory_category: "Avoid for Now" },
+    ]);
+
+    expect(advisories.map((item) => item.advisory)).toEqual([
+      "recommended",
+      "proceed_with_caution",
+      "avoid_for_now",
+    ]);
+    expect(getAdvisoryConfig(advisories[1].advisory).fallback).toBe("Proceed with Caution");
   });
 });
