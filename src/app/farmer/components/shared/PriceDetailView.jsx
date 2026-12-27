@@ -69,19 +69,19 @@ const STATUS_CFG = {
   above_recent_trend: {
     Icon: TrendingUp,
     color: "text-emerald-700",
-    labelKey: "farmer.calendar.factors.price_level_above_trend",
+    labelKey: "farmer.factors.price.above_recent_trend_label",
     fallback: "Above Recent Trend"
   },
   within_recent_trend: {
     Icon: Minus,
     color: "text-blue-700",
-    labelKey: "farmer.calendar.factors.price_level_within_trend",
+    labelKey: "farmer.factors.price.within_recent_trend_label",
     fallback: "Within Recent Trend"
   },
   below_recent_trend: {
     Icon: TrendingDown,
     color: "text-red-600",
-    labelKey: "farmer.calendar.factors.price_level_below_trend",
+    labelKey: "farmer.factors.price.below_recent_trend_label",
     fallback: "Below Recent Trend"
   }
 };
@@ -133,8 +133,8 @@ const PRICE_CLASSIFICATION_BANNER = {
     color: "text-emerald-700",
     bg: "bg-emerald-50",
     border: "border-emerald-200",
-    titleKey: "farmer.factors.price.above_trend_banner_title",
-    descKey: "farmer.factors.price.above_trend_banner_desc",
+    titleKey: "farmer.factors.price.above_recent_trend_label",
+    descKey: "farmer.factors.price.above_recent_trend_desc",
     fallbackTitle: "Above Recent Trend",
     fallbackDesc: "Current prices are higher than the recent 14-day average (+10% or more)."
   },
@@ -143,8 +143,8 @@ const PRICE_CLASSIFICATION_BANNER = {
     color: "text-amber-700",
     bg: "bg-amber-50",
     border: "border-amber-200",
-    titleKey: "farmer.factors.price.within_trend_banner_title",
-    descKey: "farmer.factors.price.within_trend_banner_desc",
+    titleKey: "farmer.factors.price.within_recent_trend_label",
+    descKey: "farmer.factors.price.within_recent_trend_desc",
     fallbackTitle: "Within Recent Trend",
     fallbackDesc: "Current prices are holding steady within ±10% of the recent 14-day average."
   },
@@ -153,8 +153,8 @@ const PRICE_CLASSIFICATION_BANNER = {
     color: "text-red-700",
     bg: "bg-red-50",
     border: "border-red-200",
-    titleKey: "farmer.factors.price.below_trend_banner_title",
-    descKey: "farmer.factors.price.below_trend_banner_desc",
+    titleKey: "farmer.factors.price.below_recent_trend_label",
+    descKey: "farmer.factors.price.below_recent_trend_desc",
     fallbackTitle: "Below Recent Trend",
     fallbackDesc: "Current prices are lower than the recent 14-day average (-10% or more)."
   }

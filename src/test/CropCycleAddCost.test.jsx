@@ -7,6 +7,7 @@ import { normalizeCropPlan } from "../app/farmer/components/crops/CropsContext.j
 import CropCycleDetailPage from "../app/farmer/pages/CropCycleDetail.jsx";
 
 const cropState = { current: null };
+const langState = { current: "en" };
 const addCostApiMock = vi.fn();
 const saveHarvestRecordApiMock = vi.fn();
 
@@ -27,13 +28,21 @@ vi.mock("../app/farmer/components/crops/CropsContext.jsx", async () => {
   };
 });
 
-vi.mock("../app/global/contexts/LanguageContext.jsx", () => ({
-  useLanguage: () => ({
-    langCode: "en",
-    t: (key, params = {}, fallback = key) =>
-      fallback.replace(/\{(\w+)\}/g, (_, name) => String(params[name] ?? `{${name}}`)),
-  }),
-}));
+vi.mock("../app/global/contexts/LanguageContext.jsx", async () => {
+  const { t: translate } = await vi.importActual("../app/global/i18n/index.js");
+  return {
+    useLanguage: () => ({
+      langCode: langState.current,
+      t: langState.current === "en"
+        ? (key, params = {}, fallback = key) =>
+            fallback.replace(/\{(\w+)\}/g, (_, name) => String(params[name] ?? `{${name}}`))
+        : (key, params = {}, fallback = key) => {
+            const res = translate(key, params, langState.current);
+            return res === key && fallback ? fallback : res;
+          },
+    }),
+  };
+});
 
 vi.mock("../app/global/api.js", () => ({
   apiPost: vi.fn(async () => ({ ok: true })),
@@ -119,6 +128,42 @@ describe("normalizeCropPlan cost calculation", () => {
 describe("CropCycleDetailPage Add Cost flow", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    langState.current = "en";
+  });
+
+  it("translates an Others added cost record to Ubang gasto in Cebuano", () => {
+    langState.current = "ceb";
+    cropState.current = {
+      id: "CRP-0004",
+      commodity: "COM-0025",
+      commodityId: "COM-0025",
+      commodityName: "Lettuce",
+      phase: "Growing",
+      status: "Planted",
+      harvestQuantity: 600,
+      initialCost: 26000,
+      addedCosts: 500,
+      totalCost: 26500,
+      productionCosts: [
+        { id: "PDC-1", category: "Initial Total", amount: 26000, costType: "initial" },
+        { id: "PDC-2", category: "Others", amount: 500, costType: "additional" },
+      ],
+      isOnHold: false,
+    };
+
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={["/farmer/crops/CRP-0004"]}>
+          <Routes>
+            <Route path="/farmer/crops/:cropId" element={<CropCycleDetailPage />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+    expect(screen.getByText("Ubang gasto")).toBeInTheDocument();
+    expect(screen.queryByText("Others")).not.toBeInTheDocument();
   });
 
   it("submits added cost to addCostApi and displays added cost records", async () => {

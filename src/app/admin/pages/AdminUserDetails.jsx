@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { useParams, useNavigate } from "react-router";
 import { ChevronLeft, ChevronDown, Inbox } from "lucide-react";
 import { PHONE_MAX_LENGTH, sanitizePhoneInput } from "../../global/phoneInput";
@@ -159,7 +160,9 @@ function AdminUserDetails() {
   const [editing, setEditing] = useState(false);
   const [disableModal, setDisableModal] = useState(false);
   const [enableModal, setEnableModal] = useState(false);
+  const [statusUpdating, setStatusUpdating] = useState(false);
   const [toast, setToast] = useState("");
+  const queryClient = useQueryClient();
 
   const showToast = (msg) => {
     setToast(msg);
@@ -239,18 +242,22 @@ function AdminUserDetails() {
   };
 
   const handleDisable = async () => {
+    setStatusUpdating(true);
     try {
       await adminApi.updateUser(userId, { is_active: false });
       setUser((u) => (u ? { ...u, is_active: false, status: "Inactive", account_status: "Inactive" } : u));
       setDisableModal(false);
+      queryClient.invalidateQueries({ queryKey: ["adminUsers"] });
       showToast("Account disabled successfully.");
     } catch (err) {
       showToast(err.message || "Failed to disable account.");
-      setDisableModal(false);
+    } finally {
+      setStatusUpdating(false);
     }
   };
 
   const handleEnable = async () => {
+    setStatusUpdating(true);
     try {
       await adminApi.updateUser(userId, { is_active: true });
       setUser((u) => (u ? {
@@ -259,10 +266,12 @@ function AdminUserDetails() {
         account_status: u.roleName === "DFTC" && !u.last_login ? "Pending Invite" : "Active",
       } : u));
       setEnableModal(false);
+      queryClient.invalidateQueries({ queryKey: ["adminUsers"] });
       showToast("Account enabled successfully.");
     } catch (err) {
       showToast(err.message || "Failed to enable account.");
-      setEnableModal(false);
+    } finally {
+      setStatusUpdating(false);
     }
   };
 
@@ -364,9 +373,10 @@ function AdminUserDetails() {
             <button
               type="button"
               onClick={handleDisable}
-              className="h-11 px-5 flex items-center bg-red-600 text-white text-[14px] font-semibold rounded-xl hover:bg-red-700 transition-colors"
+              disabled={statusUpdating}
+              className="h-11 px-5 flex items-center bg-red-600 text-white text-[14px] font-semibold rounded-xl hover:bg-red-700 disabled:opacity-60 disabled:cursor-not-allowed transition-colors"
             >
-              Disable account
+              {statusUpdating ? "Disabling..." : "Disable account"}
             </button>
           </div>
         </Modal>
@@ -378,12 +388,14 @@ function AdminUserDetails() {
           <p className="text-[14px] text-black mb-5">This user will be able to access HarvestWise again.</p>
           <div className="flex gap-2 justify-end">
             <GhostBtn onClick={() => setEnableModal(false)}>Cancel</GhostBtn>
-            <GreenBtn onClick={handleEnable}>Enable account</GreenBtn>
+            <GreenBtn onClick={handleEnable} disabled={statusUpdating}>
+              {statusUpdating ? "Enabling..." : "Enable account"}
+            </GreenBtn>
           </div>
         </Modal>
       )}
 
-      {toast && <Toast msg={toast} onDismiss={() => setToast("")} />}
+      {toast && <Toast message={toast} onClose={() => setToast("")} />}
     </div>
   );
 }

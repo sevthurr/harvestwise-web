@@ -1543,7 +1543,11 @@ function CropCycleDetailPage() {
                         return (
                           <div key={c.id || idx} className="flex items-center justify-between py-1.5 px-1 text-xs">
                             <div className="flex flex-col">
-                              <span className="font-medium text-[var(--hw-neutral-800)]">{c.category || "Additional cost"}</span>
+                              <span className="font-medium text-[var(--hw-neutral-800)]">
+                                {c.category === "Others"
+                                  ? t("farmer.assess.expense_other", {}, "Others")
+                                  : (c.category || "Additional cost")}
+                              </span>
                               {dateStr && (
                                 <span className="text-[10px] text-[var(--hw-neutral-500)]">{dateStr}</span>
                               )}

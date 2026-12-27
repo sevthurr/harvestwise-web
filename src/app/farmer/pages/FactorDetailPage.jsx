@@ -8,7 +8,10 @@ import * as analyticsApi from "../../../services/api/analyticsApi";
 import * as pricesApi from "../../../services/api/pricesApi";
 import { buildWeatherRiskAnalysis } from "../../global/utils/weatherRiskAnalysis";
 import { catalogPairsFromPriceList, findCommodityId } from "../../global/utils/priceChartTransforms";
-import { fetchPricesList, STALE_TIME } from "../../global/hooks/useFarmerPrefetch";
+import { fetchPricesList, STALE_TIME, fetchWeatherAdvisory, weatherAdvisoryKey } from "../../global/hooks/useFarmerPrefetch";
+import { apiGet, parseResponse } from "../../global/api";
+import { DAVAO_CITY_FALLBACK_COORDINATES } from "../../global/constants/location";
+import { normalizeWeatherAdvisoryForecast } from "./CropFactorsPage";
 import { CheckCircle2, AlertCircle, XCircle, ChevronLeft } from "lucide-react";
 import { CommodityIllustration } from "../../global/components/shared/CommodityIllustrations";
 import { ADVISORY_CODES, normalizeAdvisoryCode } from "../utils/farmerCodes";
@@ -171,10 +174,27 @@ function FactorDetailPage() {
     enabled: Boolean(resolvedCommodityId),
     staleTime: 1000 * 60 * 30,
   });
-  const weatherForecastQuery = useQuery({
+  const { data: profile } = useQuery({
+    queryKey: ["farmer", "profile"],
+    queryFn: async () => {
+      const response = await apiGet("/farmer/profile");
+      if (!response.ok) return null;
+      return parseResponse(response);
+    },
+    staleTime: 1000 * 60 * 10,
+  });
+  const weatherLat = profile?.latitude ?? DAVAO_CITY_FALLBACK_COORDINATES.latitude;
+  const weatherLon = profile?.longitude ?? DAVAO_CITY_FALLBACK_COORDINATES.longitude;
+  const weatherAdvisoryQuery = useQuery({
+    queryKey: weatherAdvisoryKey(weatherLat, weatherLon),
+    queryFn: () => fetchWeatherAdvisory(weatherLat, weatherLon),
+    enabled: Boolean(commodityId || state),
+    staleTime: 1000 * 60 * 30,
+  });
+  const weatherFallbackQuery = useQuery({
     queryKey: ["farmer", "admin-weather-forecast", 14],
     queryFn: () => analyticsApi.getWeatherForecast(14),
-    enabled: Boolean(commodityId || state),
+    enabled: Boolean(commodityId || state) && !weatherAdvisoryQuery.isLoading && !weatherAdvisoryQuery.data?.daily_forecasts?.length,
     staleTime: 1000 * 60 * 30,
   });
   const weatherRulesQuery = useQuery({
@@ -256,22 +276,31 @@ function FactorDetailPage() {
     dataSource: productionSummary?.record_count > 0 ? { name: productionSummary.commodity_name } : null,
   };
 
+  const weatherForecast = weatherAdvisoryQuery.data?.daily_forecasts?.length
+    ? normalizeWeatherAdvisoryForecast(weatherAdvisoryQuery.data)
+    : weatherFallbackQuery.data;
+  const cropWeatherAdvisory = (weatherAdvisoryQuery.data?.advisories || []).find((advisory) =>
+    advisory.commodity_id === resolvedCommodityId ||
+    String(advisory.commodity_name || "").toLowerCase() === String(commodityName || "").toLowerCase()
+  );
   const weatherAnalysis = buildWeatherRiskAnalysis({
-    weatherForecast: weatherForecastQuery.data,
+    weatherForecast,
     weatherRules: weatherRulesQuery.data?.items || [],
     commodityName: commodityName || "selected crop",
-    weatherLoading: weatherForecastQuery.isLoading || weatherRulesQuery.isLoading,
-    weatherError: weatherForecastQuery.error?.message || weatherRulesQuery.error?.message || "",
+    weatherLoading: weatherAdvisoryQuery.isLoading || weatherFallbackQuery.isLoading || weatherRulesQuery.isLoading,
+    weatherError: weatherAdvisoryQuery.error?.message || weatherFallbackQuery.error?.message || weatherRulesQuery.error?.message || "",
     lang: currentLang,
   });
   const weatherTab = {
     risk: resultWeatherClassification
+      || cropWeatherAdvisory?.suitability
       || (weatherAnalysis.classification === "Not processed" ? null : weatherAnalysis.classification),
     forecast_14d: weatherAnalysis.forecast_14d,
     commodityName,
-    actions: [],
-    why: weatherAnalysis.resultExplanation,
-    summary: weatherAnalysis.resultExplanation,
+    riskHeadline: cropWeatherAdvisory?.headline || null,
+    actions: cropWeatherAdvisory?.recommended_actions || [],
+    why: cropWeatherAdvisory?.explanation || weatherAnalysis.resultExplanation,
+    summary: cropWeatherAdvisory?.explanation || weatherAnalysis.resultExplanation,
   };
 
   const cleanTitle = (title && !title.toLowerCase().startsWith("this crop")) ? title : null;
