@@ -475,13 +475,12 @@ const CalendarGrid = ({ year, month, selectedDay, onSelectDay, calendarData }) =
                           </span>
                         )}
                         {m.crop && (
-                          <span
-                            className="text-[12px] sm:text-[13px] leading-none select-none flex-shrink-0"
-                            role="img"
-                            aria-label="crop schedule"
-                          >
-                            🌱
-                          </span>
+                          <CommodityIllustration
+                            commodityId={m.crop.id}
+                            commodityName={m.crop.name}
+                            baseName={m.crop.name}
+                            className="w-4 h-4 flex-shrink-0"
+                          />
                         )}
                     </div>
                   )}

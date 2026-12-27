@@ -48,6 +48,7 @@ const UpdatePhaseDrawer = ({
   const normPhase = normalizePhaseCode(crop?.phase) || crop?.phase;
   const transitions = PHASE_TRANSITIONS[normPhase] ?? PHASE_TRANSITIONS[crop?.phase] ?? [];
   const isCompleted = normPhase === PHASE_CODES.COMPLETED || crop?.phase === "completed";
+  const isPlanning = normPhase === PHASE_CODES.PLANNING || crop?.phase === "planning";
   const [selectedPhase, setSelectedPhase] = useState(() => {
     if (mode === "confirm-planting") return "growing";
     return transitions.length === 1 ? transitions[0] : null;
@@ -670,8 +671,8 @@ const UpdatePhaseDrawer = ({
             </div>
           )}
 
-          {/* Put on hold — only when NOT already on hold and not completed */}
-          {!crop.isOnHold && !isCompleted && (
+          {/* Put on hold — only available during planning */}
+          {!crop.isOnHold && !isCompleted && isPlanning && (
             <div className="pt-2 border-t border-[var(--hw-neutral-100)]">
               <button
                 type="button"

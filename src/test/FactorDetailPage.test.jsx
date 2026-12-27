@@ -47,6 +47,9 @@ vi.mock("../app/farmer/components/shared/FactorDetailTabs.jsx", () => ({
       <span data-testid="arrival-classification">{arrival?.arrivalPressure ?? "none"}</span>
       <span data-testid="production-level">{production?.productionLevel ?? "none"}</span>
       <span data-testid="weather-classification">{weather?.risk ?? "none"}</span>
+      <span data-testid="weather-forecast-count">{weather?.forecast_14d?.length ?? 0}</span>
+      <span data-testid="weather-actions-count">{weather?.actions?.length ?? 0}</span>
+      <span data-testid="weather-why">{weather?.why ?? ""}</span>
     </div>
   ),
 }));
@@ -58,6 +61,37 @@ const PRICE_ITEMS = {
   items: [
     { commodity_id: "COM-0024", name: "Lettuce", variety: "Curly", prices: { bangkerohan_retail: 80 } },
     { commodity_id: "COM-0025", name: "Lettuce", variety: "Ball", prices: { bangkerohan_retail: 75 } },
+  ],
+};
+
+const PROFILE = {
+  first_name: "Juan",
+  latitude: 7.0731,
+  longitude: 125.6128,
+};
+
+const WEATHER_ADVISORY = {
+  fetched_at: "2026-01-01T00:00:00Z",
+  daily_forecasts: Array.from({ length: 14 }, (_, i) => ({
+    date: `2026-01-${String(i + 1).padStart(2, "0")}`,
+    day_label: `Day ${i + 1}`,
+    temperature_min: 23,
+    temperature_max: 31,
+    rainfall_mm: 4,
+    rain_probability_pct: 40,
+    humidity_pct: 75,
+    wind_speed_max_kmh: 12,
+    weather_condition: "Partly cloudy",
+  })),
+  advisories: [
+    {
+      commodity_id: "COM-0025",
+      commodity_name: "Lettuce",
+      suitability: "Caution",
+      headline: "Watch for excess moisture",
+      recommended_actions: ["Improve bed drainage", "Monitor for leaf diseases"],
+      explanation: "Heavy rain is expected; improve drainage and watch for leaf diseases.",
+    },
   ],
 };
 
@@ -79,8 +113,14 @@ function renderPage(state) {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  apiGetMock.mockResolvedValue({ ok: true });
-  parseResponseMock.mockResolvedValue(PRICE_ITEMS);
+  apiGetMock.mockImplementation((url) =>
+    Promise.resolve({ ok: true, url, payload: url.startsWith("/weather/advisory") ? WEATHER_ADVISORY : PROFILE })
+  );
+  parseResponseMock.mockImplementation((response) => {
+    if (response?.url?.startsWith("/weather/advisory")) return Promise.resolve(WEATHER_ADVISORY);
+    if (response?.url === "/farmer/profile") return Promise.resolve(PROFILE);
+    return Promise.resolve(PRICE_ITEMS);
+  });
   getArrivalPressureMock.mockResolvedValue({
     status: "processed",
     classification: "High",
@@ -214,5 +254,28 @@ describe("FactorDetailPage — arrival and production data", () => {
     // Clicking previous breadcrumb "Tomato" triggers back navigation to /farmer/market
     fireEvent.click(tomatoBtn);
     expect(await screen.findByTestId("market-page")).toBeInTheDocument();
+  });
+});
+
+describe("FactorDetailPage — weather advisory fallback", () => {
+  it("uses /weather/advisory forecasts and crop-specific advisory when persisted weather forecast rows are unavailable", async () => {
+    getWeatherForecastMock.mockResolvedValue({ status: "unavailable" });
+    renderPage({
+      title: "Lettuce — Detailed Factors",
+      commodityId: "COM-0025",
+      commodityName: "Lettuce",
+      selectedQuarter: "Q4",
+      backPath: "/farmer/market",
+      backLabel: "Market",
+    });
+
+    await waitFor(() =>
+      expect(screen.getByTestId("weather-forecast-count")).toHaveTextContent("14")
+    );
+    expect(screen.getByTestId("weather-classification")).toHaveTextContent("Caution");
+    expect(screen.getByTestId("weather-actions-count")).toHaveTextContent("2");
+    expect(screen.getByTestId("weather-why")).toHaveTextContent(/Heavy rain is expected/);
+    expect(apiGetMock).toHaveBeenCalledWith("/weather/advisory?latitude=7.0731&longitude=125.6128");
+    expect(getWeatherForecastMock).not.toHaveBeenCalled();
   });
 });

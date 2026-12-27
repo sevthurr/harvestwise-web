@@ -27,6 +27,8 @@ const TABS = [
   { id: "health", label: "System Health" }
 ];
 
+const ADMIN_USERS_QUERY_KEY = ["adminUsers", { page_size: 100 }];
+
 const AddUserModal = ({ onClose, onAdd }) => {
   const [form, setForm] = useState({
     firstName: "",
@@ -195,12 +197,11 @@ const UsersTab = ({ showToast }) => {
   }, [highlightParam]);
 
   const { data: usersRes, isLoading: loading } = useQuery({
-    queryKey: ["adminUsers"],
+    queryKey: ADMIN_USERS_QUERY_KEY,
     queryFn: () => adminApi.listUsers({ page_size: 100 }),
-    // Last-login timestamps change outside this page when an account signs in.
-    // Do not keep the user list fresh for five minutes or it will show stale
-    // login times after returning to User Accounts.
-    staleTime: 0,
+    // Keep the list responsive when moving between admin tabs while still
+    // refreshing often enough to reflect account and login changes.
+    staleTime: 15_000,
     refetchOnMount: "always",
   });
 
@@ -506,9 +507,9 @@ const AccountRequestsTab = ({ showToast }) => {
 
   // Shares the UsersTab cache, so requester names resolve without a second route.
   const { data: usersRes } = useQuery({
-    queryKey: ["adminUsers"],
+    queryKey: ADMIN_USERS_QUERY_KEY,
     queryFn: () => adminApi.listUsers({ page_size: 100 }),
-    staleTime: 1000 * 60 * 5
+    staleTime: 15_000
   });
 
   const requests = requestsRes?.items || [];
